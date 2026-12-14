@@ -1,4 +1,4 @@
-"""Aryth Key Finder v0.5.4 Beta — analysis engine."""
+"""Aryth Key Finder v0.6.0 Beta — analysis engine."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import pandas as pd
 
 
 # ============================================================
-# Aryth Key Finder v0.5.4 Beta — analysis engine
+# Aryth Key Finder v0.6.0 Beta — analysis engine
 # ・転調しない曲では従来の全体判定を維持
 # ・複数の時間幅で調性変化を探すハイブリッド検出
 # ・転調位置の検出と、転調後キーの推定を分離
@@ -1493,6 +1493,67 @@ def make_segment_ranges(
     ]
 
 
+def chord_key_support(full, bass, rms, sr, start, end):
+    """Score local tonic chords and resolutions in temporal order, for all 24 keys."""
+    lo = seconds_to_frame(start, sr)
+    hi = min(seconds_to_frame(end, sr), full.shape[1], bass.shape[1], len(rms))
+    width = max(1, round(0.45 * sr / HOP_LENGTH))
+    n = (hi - lo) // width
+    if n < 6:
+        return np.zeros(24)
+    frames = slice(lo, lo + n * width)
+    volume = rms[frames].reshape(n, width).mean(axis=1)
+    active = volume > max(1e-8, np.percentile(volume, 80) * 0.10)
+
+    def unit(x):
+        centered = x - x.mean(axis=1, keepdims=True)
+        return centered / np.maximum(1e-8, np.linalg.norm(centered, axis=1, keepdims=True))
+
+    def windows(x):
+        return unit(x[:, frames].reshape(12, n, width).mean(axis=2).T)
+
+    roots = np.arange(24) % 12
+    triads = np.eye(12)[roots]
+    triads += 0.83 * np.eye(12)[(roots + np.repeat([4, 3], 12)) % 12]
+    triads += 0.90 * np.eye(12)[(roots + 7) % 12]
+    similarity = 0.84 * (windows(full) @ unit(triads).T)
+    similarity += 0.16 * windows(bass)[:, roots]
+    peak = similarity.max(axis=1, keepdims=True)
+    chords = np.exp((similarity - peak) / 0.075)
+    chords /= chords.sum(axis=1, keepdims=True)
+    # Unpitched windows and uncertain chord assignments carry little weight.
+    chords *= np.clip((peak - 0.42) / 0.32, 0, 1) * active[:, None]
+    strong = np.flatnonzero(chords.max(axis=1) > 0.32)
+    if len(strong) < max(4, 0.15 * active.sum()):
+        return np.zeros(24)
+
+    tonic = chords.mean(axis=0)
+    # Only reward arrivals, not repeated frames of a sustained chord.
+    arrivals = np.maximum(0, np.diff(chords, axis=0))
+    dominant = (roots + 7) % 12
+    previous = chords[:-1, dominant] + 0.55 * chords[:-1, dominant + 12]
+    previous += 0.35 * chords[:-1, (roots + 5) % 12]
+    previous[:, 12:] += 0.45 * chords[:-1, (roots[12:] + 10) % 12]
+    cadence = (arrivals * previous).sum(axis=0) / max(1, arrivals.sum())
+    edges = chords[strong[:2]].mean(axis=0) + chords[strong[-2:]].mean(axis=0)
+    # Penalize chords outside the candidate key. Allow V major in minor.
+    # A borrowed chord is weak evidence, not a veto.
+    compatibility = np.zeros((24, 24))
+    for i, (root, mode) in enumerate(KEY_LABELS):
+        family = harmonic_family(i)
+        for degree in (0, 5, 7):
+            compatibility[i, (family + degree) % 12] = 1
+        for degree in (2, 4, 9):
+            compatibility[i, (family + degree) % 12 + 12] = 1
+        if mode == "minor":
+            compatibility[i, (root + 7) % 12] = 0.9
+    fit = compatibility @ tonic
+    # Cap the influence of intros, outros and a single repeated chord.
+    return (0.42 * (fit - fit.max()) + 0.32 * np.minimum(tonic, 0.45)
+            + 0.72 * np.minimum(cadence, 0.23)
+            + 0.052 * edges)
+
+
 def segment_key_analysis(
     full_chroma: np.ndarray,
     bass_chroma: np.ndarray,
@@ -1520,6 +1581,9 @@ def segment_key_analysis(
         analysis_end,
     )
     scores = ensemble_key_scores(full_vector, bass_vector)
+    scores += chord_key_support(
+        full_chroma, bass_chroma, rms, sr, start_seconds, end_seconds
+    )
     ranking = np.argsort(scores)[::-1]
     winner = int(ranking[0])
 
@@ -2778,7 +2842,7 @@ def analyze_audio_file(
     )
 
     main_ranking = np.argsort(main_scores)[::-1]
-    second_key_index = int(main_ranking[1])
+    second_key_index = next(int(i) for i in main_ranking if i != main_key_index)
 
     boundary_lines: list[str] = []
     seen_keys = {start_key_index}
@@ -2890,6 +2954,10 @@ def analyze_audio_file(
 {tempo_section}
 
 ### 判定方法について
+
+主調の推定では、全音域と低音域で目立つ音に加え、短い区間ごとに和音を推定します。
+どの和音に繰り返し戻るか、前後のコードが各キーにどの程度合うかも採点します。
+和音がはっきりしない場合は、音の分布を中心に判定します。
 
 転調候補を並べたあと、曲全体を24調の**状態遷移**として最適化しています。
 各区間のキーらしさと境界の移調量を同時に評価するため、
@@ -3066,4 +3134,4 @@ def analyze_audio_file(
     )
 
 
-print("Aryth Key Finder v0.5.4 Beta engine ready.")
+print("Aryth Key Finder v0.6.0 Beta engine ready.")
