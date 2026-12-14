@@ -1,4 +1,4 @@
-"""Aryth Key Finder v0.4 Beta — analysis engine."""
+"""Aryth Key Finder v0.5.4 Beta — analysis engine."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import pandas as pd
 
 
 # ============================================================
-# Aryth Key Finder v0.4 Beta — analysis engine
+# Aryth Key Finder v0.5.4 Beta — analysis engine
 # ・転調しない曲では従来の全体判定を維持
 # ・複数の時間幅で調性変化を探すハイブリッド検出
 # ・転調位置の検出と、転調後キーの推定を分離
@@ -1811,6 +1811,35 @@ def merge_optimized_state_runs(
     return merged_segments, accepted_boundaries, suppressed_boundaries
 
 
+def modulation_support(left: dict[str, Any], right: dict[str, Any]) -> float:
+    """確定候補の両調を、同じ音階で前後を説明できる場合と比較する。"""
+    old = harmonic_family(left["final_key"])
+    new = harmonic_family(right["final_key"])
+    if old == new:
+        # 平行調（C major と A minor 等）は構成音が共通。
+        return 0.0
+
+    a, b = left["full_vector"], right["full_vector"]
+    old_scale, new_scale = scale_membership(old), scale_membership(new)
+    lost, gained = old_scale & ~new_scale, new_scale & ~old_scale
+
+    # 旧調の音が減っただけ、または臨時記号が一時的に増えただけでは
+    # 採用しない。各区間でその調に固有の音が優勢であることも確認。
+    before = a[lost].mean() - a[gained].mean()
+    after = b[gained].mean() - b[lost].mean()
+    increase = (b[gained] - a[gained]).mean()
+    decrease = (a[lost] - b[lost]).mean()
+
+    # 例：C調内のF中心→G中心では双方の構成音がC調に収まる。
+    # 長さに左右されないよう、前後は等しい重みで比較する。
+    common = max((a + b)[scale_membership(i)].sum() for i in range(12))
+    improvement = a[old_scale].sum() + b[new_scale].sum() - common
+    support = min(before, after, increase, decrease, improvement)
+    # 属調・下属調では識別音が1音しかなく、隣の強い音の漏れや
+    # 二次ドミナントの影響を受けやすい。同じ感度でも証拠を多めに求める。
+    return float(support / 1.8 if (new - old) % 12 in FIFTH_SHIFTS else support)
+
+
 def aggregate_main_key(
     segments: list[dict[str, Any]],
 ) -> tuple[int, float, np.ndarray, float]:
@@ -2672,49 +2701,72 @@ def analyze_audio_file(
         )
     ]
 
-    segment_ranges = make_segment_ranges(duration, candidate_boundaries)
+    safe_progress(progress_callback, 0.68, "転調前後の音階を確認中…")
+    remaining = candidate_boundaries.copy()
+    rejected = []
+    # 一度に全てを消すと、短い誤検出に隣接する本物の転調まで
+    # 消えることがある。根拠の最も弱い位置から一つずつ再解析する。
+    while True:
+        segment_ranges = make_segment_ranges(duration, remaining)
 
-    safe_progress(progress_callback, 0.68, "複数転調の状態列を解析中…")
-    segment_results = [
-        segment_key_analysis(
-            full_chroma,
-            bass_chroma,
-            rms,
-            sr,
-            start_seconds,
-            end_seconds,
-        )
-        for start_seconds, end_seconds in segment_ranges
-    ]
+        segment_results = [
+            segment_key_analysis(
+                full_chroma,
+                bass_chroma,
+                rms,
+                sr,
+                start_seconds,
+                end_seconds,
+            )
+            for start_seconds, end_seconds in segment_ranges
+        ]
 
-    state_path = optimize_segment_key_sequence(
-        segment_results,
-        candidate_boundaries,
-        settings,
-    )
-    state_path = stabilize_short_state_excursions(
-        state_path,
-        segment_results,
-        candidate_boundaries,
-        settings,
-    )
-    state_path = suppress_fifth_round_trips(
-        state_path,
-        segment_results,
-        candidate_boundaries,
-    )
-
-    final_segments, boundaries, suppressed_boundaries = (
-        merge_optimized_state_runs(
+        state_path = optimize_segment_key_sequence(
             segment_results,
-            candidate_boundaries,
-            state_path,
-            full_chroma,
-            bass_chroma,
-            rms,
-            sr,
+            remaining,
+            settings,
         )
-    )
+        state_path = stabilize_short_state_excursions(
+            state_path,
+            segment_results,
+            remaining,
+            settings,
+        )
+        state_path = suppress_fifth_round_trips(
+            state_path,
+            segment_results,
+            remaining,
+        )
+
+        final_segments, boundaries, suppressed_boundaries = (
+            merge_optimized_state_runs(
+                segment_results,
+                remaining,
+                state_path,
+                full_chroma,
+                bass_chroma,
+                rms,
+                sr,
+            )
+        )
+
+        if not boundaries:
+            break
+        evidence = [
+            modulation_support(left, right)
+            for left, right in zip(final_segments, final_segments[1:])
+        ]
+        weakest = int(np.argmin(evidence))
+        if evidence[weakest] >= minimum_scale_change:
+            break
+        cut = final_segments[weakest]["state_run_end"]
+        rejected.append({
+            **remaining.pop(cut),
+            "suppression_reason": "転調前後で音階の入れ替わりが不十分",
+        })
+
+    suppressed_boundaries.extend(rejected)
+    suppressed_boundaries.sort(key=lambda item: item["time"])
 
     main_key_index, main_confidence, main_scores, main_duration_ratio = (
         aggregate_main_key(final_segments)
@@ -3014,4 +3066,4 @@ def analyze_audio_file(
     )
 
 
-print("Aryth Key Finder v0.5.3 Beta engine ready.")
+print("Aryth Key Finder v0.5.4 Beta engine ready.")
