@@ -11,11 +11,19 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from key_analyzer import analyze_audio_file, format_seconds
+import key_analyzer
+
+# A hot deployment may leave the earlier engine in the Streamlit worker.
+if "v0.6.0" in (key_analyzer.__doc__ or ""):
+    from importlib import reload
+    reload(key_analyzer)
+
+analyze_audio_file = key_analyzer.analyze_audio_file
+format_seconds = key_analyzer.format_seconds
 
 
 APP_NAME = "KeyFinder"
-APP_VERSION = "v0.7.0 Beta"
+APP_VERSION = "v0.7.1 Beta"
 
 SUPPORTED_EXTENSIONS = ["mp3", "wav", "m4a", "flac"]
 MAX_UPLOAD_MB = 300
@@ -295,9 +303,13 @@ def render_results() -> None:
     markdown, segments, changes, candidates, details = st.session_state.analysis_result
     key = details["推定主調"].split("（")[0]
     bpm = float(details["推定BPM"] or 0)
+    code = details.get("Camelot")
+    if not code:
+        match = segments.loc[segments["推定キー"] == details["推定主調"], "Camelot"]
+        code = match.iloc[0] if len(match) else "—"
     stats = [
         ("KEY", key),
-        ("CAMELOT", details["Camelot"]),
+        ("CAMELOT", code),
         ("BPM", f"{bpm:g}" if bpm else "—"),
         ("転調", str(details["検出転調数"]) + " 回"),
     ]
@@ -308,14 +320,15 @@ def render_results() -> None:
         st.html('<div class="kf-values">' + ''.join(
             f'<div><small>{label}</small><b>{value}</b></div>'
             for label, value in stats) + '</div>')
-        levels = details["音量グラフ"]
-        times = details["転調秒"]
-        duration = details["解析秒数"]
-        graph = ''.join(f'<i style="height:{v}%"></i>' for v in levels)
-        pins = ''.join(f'<em style="left:{100*t/duration:.2f}%"></em>' for t in times)
-        st.html(f'<div class="kf-wave" aria-hidden="true">{graph}{pins}</div>'
-                f'<div class="kf-axis"><span>0:00</span><span>{format_seconds(duration)}</span></div>')
-        st.caption("前後の無音を除いた音量の目安です。" + ("オレンジの線が転調候補です。" if times else "明確な転調は検出されませんでした。"))
+        if details.get("音量グラフ"):
+            levels = details["音量グラフ"]
+            times = details["転調秒"]
+            duration = details["解析秒数"]
+            graph = ''.join(f'<i style="height:{v}%"></i>' for v in levels)
+            pins = ''.join(f'<em style="left:{100*t/duration:.2f}%"></em>' for t in times)
+            st.html(f'<div class="kf-wave" aria-hidden="true">{graph}{pins}</div>'
+                    f'<div class="kf-axis"><span>0:00</span><span>{format_seconds(duration)}</span></div>')
+            st.caption("前後の無音を除いた音量の目安です。" + ("オレンジの線が転調候補です。" if times else "明確な転調は検出されませんでした。"))
         st.caption(f'キーの参考信頼度 {details["参考信頼度"]:.0f}%　·　正解率ではありません。')
         panels = st.tabs(["区間", "転調", "候補", "詳細"])
         for panel, frame in zip(panels, [segments, changes, candidates]):
@@ -390,10 +403,7 @@ with st.container(key="deck"):
             st.toast("同じ音源と設定の解析結果を表示しています。")
 
 if st.session_state.analysis_result is not None:
-    if "音量グラフ" in st.session_state.analysis_result[-1]:
-        render_results()
-    else:
-        clear_result()
+    render_results()
 
 with st.expander("音源の取り扱いと使い方"):
     st.markdown("""
