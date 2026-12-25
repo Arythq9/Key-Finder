@@ -1,4 +1,4 @@
-"""KeyFinder v0.7.0 Beta — analysis engine."""
+"""KeyFinder v0.7.2 Beta — analysis engine."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import pandas as pd
 
 
 # ============================================================
-# KeyFinder v0.7.0 Beta — analysis engine
+# KeyFinder v0.7.2 Beta — analysis engine
 # ・転調しない曲では従来の全体判定を維持
 # ・複数の時間幅で調性変化を探すハイブリッド検出
 # ・転調位置の検出と、転調後キーの推定を分離
@@ -1904,6 +1904,131 @@ def modulation_support(left: dict[str, Any], right: dict[str, Any]) -> float:
     return float(support / 1.8 if (new - old) % 12 in FIFTH_SHIFTS else support)
 
 
+def _phrase_match(
+    chroma: np.ndarray, center: int, rate: float, shift: int, reference_end: int | None = None,
+) -> tuple[float, float, float, float] | None:
+    """転調候補の直後と、直前のフレーズまたは過去の区間を時系列で比較。"""
+    width, lead = round(8 * rate), round(3 * rate)
+    radius = round(BOUNDARY_REFINEMENT_RADIUS * rate)
+    start = max(lead, center - radius)
+    end = min(chroma.shape[1] - width, center + radius)
+    if end < start:
+        return None
+    frames = np.arange(start, end + 1)
+    if reference_end is None:
+        lags = np.arange(width, min(end - lead, round(24 * rate)) + 1)
+    else:
+        # 復帰前と同じ旋律が元の高さで再登場する位置を探す。
+        lags = np.arange(max(width, start + width - reference_end), end - lead + 1)
+    if not len(lags):
+        return None
+
+    best = None
+    # 各ずれ量で時間方向の内積を累積し、重なる比較窓の再計算を省く。
+    target = chroma[:, start - lead:end + width]
+    for offset in range(0, len(lags), 128):
+        delays = lags[offset:offset + 128]
+        indices = np.arange(start - lead, end + width)[None, :] - delays[:, None]
+        source = chroma[:, np.maximum(indices, 0)]
+        scores = np.einsum('ct,clt->lt', np.roll(target, -shift, axis=0), source)
+        sums = np.pad(np.cumsum(scores, axis=1), ((0, 0), (1, 0)))
+        after = (sums[:, lead + width:] - sums[:, lead:-width]) / width
+        before = (sums[:, lead:-width] - sums[:, :-width - lead]) / lead
+        merit = after - 0.25 * before
+        old = frames[None, :] - delays[:, None]
+        merit[old < lead] = -np.inf
+        if reference_end is not None:
+            merit[old + width > reference_end] = -np.inf
+        row, col = np.unravel_index(np.argmax(merit), merit.shape)
+        if not np.isfinite(merit[row, col]):
+            continue
+        if best is None or merit[row, col] > best[0]:
+            best = (merit[row, col], frames[col], old[row, col], after[row, col])
+    if best is None:
+        return None
+    _, current, previous, score = best
+    a = chroma[:, previous:previous + width]
+    b = chroma[:, current:current + width]
+    # 同じ音を伸ばすだけの部分では、移調の一致を判定しない。
+    if max(np.linalg.norm(a.mean(axis=1)), np.linalg.norm(b.mean(axis=1))) > 0.80:
+        return None
+    rival = max(np.sum(np.roll(a, i, axis=0) * b) / width
+                for i in range(12) if i != shift % 12)
+    return float(current / rate), float(score), float(score - rival), float(score - np.sum(a * b) / width)
+
+
+def recover_phrase_changes(
+    full: np.ndarray, bass: np.ndarray, rms: np.ndarray, sr: int,
+    duration: float, candidates: list[dict[str, Any]], settings: dict[str, float],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
+    """音階の集計で落ちた半音移動を、複数の長い反復が裏付ける場合に再評価。"""
+    if len(candidates) < 2:
+        return None
+
+    def normalize(x):
+        centered = x - x.mean(axis=0)
+        return centered / np.maximum(np.linalg.norm(centered, axis=0), 1e-8)
+
+    chroma = normalize(normalize(full) + 0.35 * normalize(bass))
+    rate = sr / HOP_LENGTH
+    matches = []
+    for candidate in candidates:
+        center = round(candidate["time"] * rate)
+        for shift in (1, -1):
+            result = _phrase_match(chroma, center, rate, shift)
+            if result is None:
+                continue
+            time, score, margin, gain = result
+            if score >= 0.65 and margin >= 0.20:
+                matches.append((candidate, time, shift, score, gain))
+                break
+    if len(matches) < 2:
+        return None
+
+    verified = []
+    for candidate, time, shift, score, gain in matches:
+        if verified and verified[-1]["shift"] == shift % 12:
+            # 同方向が続く場合、間に逆方向の調性変化と元の高さでの
+            # フレーズ再現が両方あれば、元キーへの復帰として採用。
+            earlier = verified[-1]["time"]
+            returns = [c for c in candidates if earlier < c["time"] < time
+                       and c["shift"] % 12 == (-shift) % 12
+                       and c["scale_change_evidence"] >= settings["minimum_scale_change"] * 0.5]
+            if len(returns) != 1:
+                return None
+            back = returns[0]
+            result = _phrase_match(chroma, round(back["time"] * rate), rate, 0,
+                                   reference_end=round(earlier * rate))
+            if result is None or result[1] < 0.65 or result[2] < 0.20:
+                return None
+            verified.append({**back, "time": result[0], "detection_route": "旋律の再現と逆方向の調性変化"})
+        verified.append({**candidate, "time": time, "shift": shift % 12,
+                         "best_nonzero_alignment": score, "hybrid_gain": gain,
+                         "detection_route": "半音移動した反復フレーズ"})
+
+    ranges = make_segment_ranges(duration, verified)
+    if any(b - a < settings["minimum_segment_seconds"] for a, b in ranges):
+        return None
+    segments = [segment_key_analysis(full, bass, rms, sr, a, b) for a, b in ranges]
+    # 移調量を戻してから全区間を合わせ、属音の強い区間で主音が飛ぶのを防ぐ。
+    shifts = np.cumsum([0] + [b["shift"] for b in verified]) % 12
+    paths = np.array([[transpose_key(key, int(delta)) for delta in shifts] for key in range(24)])
+    scores = np.stack([s["scores"][paths[:, j]] for j, s in enumerate(segments)])
+    base = int(np.argmax(scores.sum(axis=0)))
+    path = paths[base]
+    if any(s["scores"][key] < s["scores"].max() - 0.25 for s, key in zip(segments, path)):
+        return None
+    merged, boundaries, _ = merge_optimized_state_runs(
+        segments, verified, path, full, bass, rms, sr
+    )
+    # 主調候補と信頼度にも同じ根拠を使う。直接判定の列は各区間のまま残す。
+    pooled = scores.mean(axis=0)
+    for segment, indices in zip(merged, paths.T):
+        segment["scores"][indices] = pooled
+        segment["method"] = "反復フレーズの移調量と全区間の調性"
+    return merged, boundaries
+
+
 def aggregate_main_key(
     segments: list[dict[str, Any]],
 ) -> tuple[int, float, np.ndarray, float]:
@@ -2770,6 +2895,7 @@ def analyze_audio_file(
     rejected = []
     # 一度に全てを消すと、短い誤検出に隣接する本物の転調まで
     # 消えることがある。根拠の最も弱い位置から一つずつ再解析する。
+    evidence: list[float] = []
     while True:
         segment_ranges = make_segment_ranges(duration, remaining)
 
@@ -2831,6 +2957,24 @@ def analyze_audio_file(
 
     suppressed_boundaries.extend(rejected)
     suppressed_boundaries.sort(key=lambda item: item["time"])
+
+    # 高感度でのみ通る弱い境界より、複数の反復が裏付ける系列を優先。
+    # 標準の音階判定を通った境界は置き換えない。
+    standard_floor = SENSITIVITY_SETTINGS["標準"]["minimum_scale_change"]
+    if not boundaries or max(evidence) < standard_floor:
+        recovered = recover_phrase_changes(
+            full_chroma, bass_chroma, rms, sr, duration, refined_boundaries, settings
+        )
+        if recovered is not None and len(recovered[1]) > len(boundaries):
+            suppressed_boundaries.extend(
+                {**b, "suppression_reason": "反復フレーズによる調性の推定を優先"}
+                for b in boundaries
+            )
+            final_segments, boundaries = recovered
+            suppressed_boundaries = [
+                b for b in suppressed_boundaries
+                if all(abs(b["time"] - hit["time"]) > BOUNDARY_REFINEMENT_RADIUS for hit in boundaries)
+            ]
 
     main_key_index, main_confidence, main_scores, main_duration_ratio = (
         aggregate_main_key(final_segments)
@@ -2963,10 +3107,10 @@ def analyze_audio_file(
 各区間のキーらしさと境界の移調量を同時に評価するため、
 `元キー → 落ちサビのキー → 元キー`の復帰や、複数回の転調を追跡できます。
 
-転調の判定には**調号そのものが動いたか**を必ず確認しています。
+転調の判定では**音階の構成音が入れ替わったか**を確認しています。
 たとえばC MajorからG Majorへ本当に転調していればF♯が現れてFが減りますが、
 サビでⅣ・Ⅴを強調しているだけの進行では構成音は変わりません。
-この差を見ることで、コード進行の重心移動を転調と誤認しにくくしています。
+音階の変化が不明瞭な場合は、半音移動した反復フレーズが複数あるかも調べます。
 
 ### 相対調の判別
 
@@ -3141,4 +3285,4 @@ def analyze_audio_file(
     )
 
 
-print("KeyFinder v0.7.0 Beta engine ready.")
+print("KeyFinder v0.7.2 Beta engine ready.")

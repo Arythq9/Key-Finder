@@ -23,7 +23,7 @@ format_seconds = key_analyzer.format_seconds
 
 
 APP_NAME = "KeyFinder"
-APP_VERSION = "v0.7.1 Beta"
+APP_VERSION = "v0.7.2 Beta"
 
 SUPPORTED_EXTENSIONS = ["mp3", "wav", "m4a", "flac"]
 MAX_UPLOAD_MB = 300
