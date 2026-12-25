@@ -24,7 +24,7 @@ format_seconds = key_analyzer.format_seconds
 
 
 APP_NAME = "KeyFinder"
-APP_VERSION = "v0.8.0 Beta"
+APP_VERSION = "v0.8.1 Beta"
 
 SUPPORTED_EXTENSIONS = ["mp3", "wav", "m4a", "flac"]
 MAX_UPLOAD_MB = 300
@@ -99,14 +99,17 @@ CUSTOM_CSS = """
 .stApp [data-testid=stBaseButton-primary]:hover{background:#cbff70;box-shadow:0 0 20px #b6fa4522}
 .stApp [data-testid=stBaseButton-primary] p{font-size:16px;font-weight:750;letter-spacing:.04em;color:#0a1107}
 .stApp [data-testid=stBaseButton-primary]:disabled{opacity:.55}
-.stApp [data-testid=stRadio] [role=radiogroup]{gap:4px;background:#0d1014;border-radius:9px;padding:4px;border:1px solid var(--stroke);flex-flow:row nowrap}
-.stApp [data-testid=stRadio] label[data-testid=stRadioOption]{display:flex;align-items:center;flex:1 1 0;margin:0;justify-content:center;border-radius:6px;min-height:40px;cursor:pointer;color:#c2c9d2}
-.stApp [data-testid=stRadio] label[data-testid=stRadioOption]>div>div>div:first-child{display:none}
-.stApp [data-testid=stRadio] label[data-testid=stRadioOption]>div:last-child{padding:0;margin:auto}
-.stApp [data-testid=stRadio] label:has(input:checked){background:#283320;color:var(--lime);box-shadow:inset 0 0 0 1px #b6fa454d}
-.stApp [data-testid=stRadio] label:has(input:focus-visible){outline:2px solid white}
-.stApp [data-testid=stRadio] label[data-testid=stRadioOption]:hover{background:#ffffff12}
-.stApp [data-testid=stRadio] [data-testid=stWidgetLabel] p{color:#ccd3db;font-weight:600}
+/* Streamlit 1.69 wraps each option. Size the wrappers and retain native inputs for keyboard use. */
+.st-key-deck [role=radiogroup]{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;background:#0d1014;border-radius:9px;padding:4px;border:1px solid var(--stroke);width:100%}
+.st-key-deck [role=radiogroup]>*{min-width:0;width:100%;margin:0}
+.st-key-deck label[data-testid=stRadioOption]{display:grid;place-items:center;width:100%;margin:0;padding:0;border-radius:6px;min-height:42px;cursor:pointer;color:#c2c9d2}
+.st-key-deck [data-testid=stRadioOption]>div{margin:0;padding:0;gap:0}
+.st-key-deck [data-testid=stRadioOption]>div>div:not([data-testid=stMarkdownContainer]){display:none}
+.st-key-deck [data-testid=stRadioOption] p{margin:0;text-align:center;font-weight:600;white-space:nowrap;color:inherit}
+.st-key-deck [data-testid=stRadioOption]:hover{background:#ffffff12}
+.st-key-deck label[data-testid=stRadioOption]:has(input:checked){background:#283320;color:var(--lime);box-shadow:inset 0 0 0 1px #b6fa454d}
+.st-key-deck label[data-testid=stRadioOption]:has(input:focus-visible){outline:2px solid white;outline-offset:1px}
+.st-key-deck [data-testid=stRadio] [data-testid=stWidgetLabel] p{color:#ccd3db;font-weight:600}
 .stApp [data-testid=stExpander] details{border:1px solid var(--stroke);border-radius:10px;background:#121519;color:#d5dbe3}
 .stApp [data-testid=stExpander] summary:hover{color:var(--lime)}
 .stApp [data-testid=stExpander] summary p{font-weight:550}
@@ -114,9 +117,6 @@ CUSTOM_CSS = """
 .stApp [data-testid=stExpander] :is(th,td){border-color:#373c45}
 .stApp [data-testid=stExpander] th{background:#252930}
 .stApp [data-testid=stFileUploaderFile] *{color:#d6dbe1}
-.stApp [data-testid=stRadioOption] [data-testid=stMarkdownContainer] p{font-weight:600;text-align:center}
-.stApp [data-testid=stRadioOption]>div,.stApp [data-testid=stRadioOption]>div>div{display:flex;align-items:center;justify-content:center;width:100%;height:100%;padding:0}
-.stApp [data-testid=stRadioOption]:has(input:checked) p{color:var(--lime)}
 .stApp [data-testid=stFileUploaderDropzone] button p{font-size:0}
 .stApp [data-testid=stFileUploaderDropzone] button p:after{content:"ファイルを選ぶ";font-size:14px}
 .stApp [data-testid=stFileUploaderDropzoneInstructions] span{font-size:0}
