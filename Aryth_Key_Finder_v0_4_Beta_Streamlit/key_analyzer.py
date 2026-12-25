@@ -1,4 +1,4 @@
-"""Aryth Key Finder v0.6.0 Beta — analysis engine."""
+"""KeyFinder v0.7.0 Beta — analysis engine."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import pandas as pd
 
 
 # ============================================================
-# Aryth Key Finder v0.6.0 Beta — analysis engine
+# KeyFinder v0.7.0 Beta — analysis engine
 # ・転調しない曲では従来の全体判定を維持
 # ・複数の時間幅で調性変化を探すハイブリッド検出
 # ・転調位置の検出と、転調後キーの推定を分離
@@ -3080,7 +3080,14 @@ def analyze_audio_file(
         ]
     )
 
+    # Reuse harmonic RMS. Keep only the downsampled display values in session state.
+    peaks = np.array([part.max() for part in np.array_split(rms, min(240, len(rms)))])
+    levels = np.clip(95 * np.sqrt(peaks / max(1e-8, np.percentile(peaks, 98))), 2, 100)
     details = {
+        "Camelot": camelot_code(main_key_index),
+        "音量グラフ": levels.astype(int).tolist(),
+        "転調秒": [float(boundary["time"]) for boundary in boundaries],
+        "解析秒数": float(duration),
         "ファイル名": Path(audio_path).name,
         "推定主調": main_key_text,
         "開始キー": start_key_text,
@@ -3134,4 +3141,4 @@ def analyze_audio_file(
     )
 
 
-print("Aryth Key Finder v0.6.0 Beta engine ready.")
+print("KeyFinder v0.7.0 Beta engine ready.")

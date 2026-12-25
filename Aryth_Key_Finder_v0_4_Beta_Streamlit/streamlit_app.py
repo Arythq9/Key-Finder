@@ -5,18 +5,17 @@ import hashlib
 import os
 import tempfile
 import time
-import traceback
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 import streamlit as st
 
-from key_analyzer import analyze_audio_file
+from key_analyzer import analyze_audio_file, format_seconds
 
 
-APP_NAME = "Key Finder"
-APP_VERSION = "v0.6.0 Beta"
+APP_NAME = "KeyFinder"
+APP_VERSION = "v0.7.0 Beta"
 
 SUPPORTED_EXTENSIONS = ["mp3", "wav", "m4a", "flac"]
 MAX_UPLOAD_MB = 300
@@ -52,90 +51,105 @@ KEY_GUIDE = """
 
 CUSTOM_CSS = """
 <style>
-:root {
-    --aryth-accent: #20b26b;
-    --aryth-accent-soft: rgba(32, 178, 107, 0.13);
-    --aryth-border: rgba(32, 178, 107, 0.34);
-}
-
-.block-container {
-    max-width: 1180px;
-    padding-top: 1.6rem;
-    padding-bottom: 3rem;
-}
-
-.aryth-hero {
-    padding: 1.35rem 1.5rem;
-    border: 1px solid var(--aryth-border);
-    border-radius: 18px;
-    background:
-        radial-gradient(
-            circle at top right,
-            rgba(32, 178, 107, 0.20),
-            transparent 38%
-        ),
-        rgba(128, 128, 128, 0.035);
-    margin-bottom: 1rem;
-}
-
-.aryth-title {
-    margin: 0;
-    line-height: 1.15;
-    font-size: clamp(2rem, 5vw, 3.15rem);
-}
-
-.aryth-subtitle {
-    margin: 0.55rem 0 0;
-    opacity: 0.88;
-    font-size: 1.04rem;
-}
-
-.aryth-badges {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.48rem;
-    margin-top: 0.95rem;
-}
-
-.aryth-badge {
-    display: inline-block;
-    padding: 0.3rem 0.68rem;
-    border-radius: 999px;
-    background: var(--aryth-accent-soft);
-    border: 1px solid var(--aryth-border);
-    font-size: 0.86rem;
-}
-
-.aryth-notice {
-    padding: 0.82rem 1rem;
-    border-left: 4px solid var(--aryth-accent);
-    border-radius: 9px;
-    background: var(--aryth-accent-soft);
-    margin: 0.8rem 0 1.15rem;
-}
-
-.aryth-footer {
-    margin-top: 2.2rem;
-    opacity: 0.78;
-    font-size: 0.88rem;
-}
-
-div[data-testid="stForm"] {
-    border: 1px solid rgba(128, 128, 128, 0.22);
-    border-radius: 15px;
-    padding: 1rem;
-}
-
-div[data-testid="stMetric"] {
-    border: 1px solid rgba(128, 128, 128, 0.18);
-    border-radius: 12px;
-    padding: 0.65rem 0.8rem;
-}
-
-.stButton button,
-.stFormSubmitButton button {
-    border-radius: 10px;
-    font-weight: 700;
+:root{--lime:#b6fa45;--stroke:#30353b;--muted:#acb3bd;--panel:#15191e}
+.stApp{background:#0c0e11!important;color:#f5f7f9!important;color-scheme:dark}
+.stApp header[data-testid=stHeader]{background:transparent}
+.stApp .block-container{max-width:1000px;padding:3.6rem 2rem 2rem}
+.stApp :is([data-testid=stMarkdownContainer], [data-testid=stWidgetLabel], [data-testid=stCaptionContainer]){color:inherit}
+.stApp [data-testid=stCaptionContainer] p{color:var(--muted);font-size:13px}
+.kf-mono,.kf-strip,.kf-tag,.kf-foot,.kf-axis{font:600 11px/1.4 ui-monospace,Menlo,monospace;letter-spacing:.12em}
+.kf-strip,.kf-foot,.kf-axis{display:flex;align-items:center;justify-content:space-between;color:var(--muted)}
+.kf-strip{padding:0 1px 14px;border-bottom:1px solid var(--stroke)}
+.kf-strip b{color:var(--lime);font-size:12px;letter-spacing:.05em}
+.kf-logo{height:24px;display:flex;gap:3px;align-items:center;margin-right:11px}
+.kf-logo i{background:var(--lime);width:4px;border-radius:2px}
+.kf-strip span{display:flex;align-items:center}
+.kf-banner{position:relative;overflow:hidden;padding:43px 0 42px;isolation:isolate}
+.kf-title{font:900 italic clamp(58px,8vw,86px)/1 'Helvetica Neue',Arial,sans-serif;letter-spacing:-.075em;margin:0 0 14px;padding:0 0 5px}
+.kf-title span{color:var(--lime)}
+.kf-sub{font-size:clamp(14px,1.6vw,17px);color:#d2d7de;line-height:1.7;font-weight:500}
+.kf-art{position:absolute;inset:0 0 0 auto;width:54%;z-index:-1;overflow:hidden;background:radial-gradient(ellipse at 65% 50%,#769a3929, transparent 68%);mask-image:linear-gradient(to right,transparent,#000 19%,#000 94%,transparent)}
+.kf-art:before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#bec6bf13 1px,transparent 1px),linear-gradient(#bec6bf13 1px,transparent 1px);background-size:23px 23px;mask-image:linear-gradient(transparent,black 30%,black 70%,transparent)}
+.kf-record{position:absolute;left:53%;top:52%;width:346px;height:346px;transform:translate(-50%,-50%);border-radius:50%;border:2px solid #51565a;background:repeating-radial-gradient(circle,#0000 0 1.4px,#090c10ba 1.65px 2.25px),conic-gradient(from -25deg,#08090b,#161a20 9%,#575c61 15%,#272a2e 20%,#0a0c0f 32%,#171a1e 40%,#08090b 50%,#191b1e 58%,#575c61 65%,#121518 75%,#08090b);box-shadow:0 0 0 4px #171b1e,0 0 0 5px #62696e,0 0 0 10px #101214,0 0 0 12px #35383a,0 8px 36px #0009,inset 0 0 0 6px #101115}
+.kf-record:before{content:"";position:absolute;inset:17%;border:2px solid #0a0a0acc;border-radius:50%;box-shadow:0 0 0 1px #ffffff14,0 0 0 29px #0001,0 0 0 31px #0009,0 0 0 32px #ffffff14}
+.kf-label{position:absolute;inset:33%;border-radius:50%;background:radial-gradient(circle,#ddd 0 2px,#45494d 3px,#08090b 4px 6px,transparent 6.5px),repeating-radial-gradient(circle,transparent 0 45px,#19292450 46px,transparent 47px),linear-gradient(140deg,#d6ff76,#9bee26);color:#0c1208;box-shadow:0 0 0 8px #131516,0 0 0 10px #0008;text-align:center;transform:rotate(-22deg);font:900 italic 17px Arial,sans-serif;letter-spacing:-1px;padding-top:22px}
+.kf-label small{display:block;margin-top:37px;font:700 8px monospace;letter-spacing:.14em}
+.kf-arm{position:absolute;width:13px;height:175px;left:83%;top:-17px;transform:rotate(18deg);background:linear-gradient(90deg,#3f4146,#c3c7cc 18%,#fafcff 30%,#8d9297 52%,#33363a 83%,#91969e);box-shadow:5px 8px 8px #000a;border-radius:5px}
+.kf-arm:after{content:"";position:absolute;top:145px;left:-9px;width:31px;height:58px;border:1px solid #676d6f;border-radius:6px 6px 3px 3px;background:radial-gradient(circle at 50% 22%,#0b0c10 2px,#80878b 3px,transparent 4px),linear-gradient(#0000 82%,var(--lime) 82%),linear-gradient(90deg,#23262b,#444b50,#171a1e);box-shadow:4px 5px 7px #0007}
+.st-key-deck,.st-key-result{background:linear-gradient(125deg,#1b2026,#15181d 66%);border:1px solid #373d44;border-radius:18px;padding:24px 26px;box-shadow:inset 0 1px #ffffff08,0 12px 36px #0003}
+.kf-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:19px;font-weight:700;letter-spacing:.02em}
+.kf-tag{color:#b0bac4;font-size:11px;letter-spacing:.04em}
+.kf-led{display:inline-block;width:8px;height:8px;background:var(--lime);box-shadow:0 0 11px #b6fa4580;border-radius:50%;margin:0 10px 2px 0}
+.stApp [data-testid=stFileUploaderDropzone]{background:#0e1115;border:1.5px dashed #59616b;border-radius:11px;padding:18px 22px;min-height:86px;transition:border-color .15s}
+.stApp [data-testid=stFileUploaderDropzone]:hover{border-color:var(--lime)}
+.stApp [data-testid=stFileUploaderDropzoneInstructions] svg{color:var(--lime);fill:var(--lime)}
+.stApp [data-testid=stFileUploaderDropzoneInstructions] :is(span,small){color:#c2cbd3}
+.stApp [data-testid=stFileUploaderDropzone] button{color:#f6f8fa;background:#292f36;border:1px solid #48515a;font-weight:600;padding:.5rem 1rem;border-radius:8px}
+.stApp [data-testid=stFileUploaderDropzone] button:hover{border-color:var(--lime);color:var(--lime)}
+.stApp [data-testid=stBaseButton-primary]{background:var(--lime);border:0;color:#101508;border-radius:9px;min-height:52px;box-shadow:inset 0 1px 0 #e4ffa7}
+.stApp [data-testid=stBaseButton-primary]:hover{background:#cbff70;box-shadow:0 0 20px #b6fa4522}
+.stApp [data-testid=stBaseButton-primary] p{font-size:16px;font-weight:750;letter-spacing:.04em;color:#0a1107}
+.stApp [data-testid=stBaseButton-primary]:disabled{opacity:.55}
+.stApp [data-testid=stRadio] [role=radiogroup]{gap:4px;background:#0d1014;border-radius:9px;padding:4px;border:1px solid var(--stroke);flex-flow:row nowrap}
+.stApp [data-testid=stRadio] label[data-testid=stRadioOption]{display:flex;align-items:center;flex:1 1 0;margin:0;justify-content:center;border-radius:6px;min-height:40px;cursor:pointer;color:#c2c9d2}
+.stApp [data-testid=stRadio] label[data-testid=stRadioOption]>div>div>div:first-child{display:none}
+.stApp [data-testid=stRadio] label[data-testid=stRadioOption]>div:last-child{padding:0;margin:auto}
+.stApp [data-testid=stRadio] label:has(input:checked){background:#283320;color:var(--lime);box-shadow:inset 0 0 0 1px #b6fa454d}
+.stApp [data-testid=stRadio] label:has(input:focus-visible){outline:2px solid white}
+.stApp [data-testid=stRadio] label[data-testid=stRadioOption]:hover{background:#ffffff12}
+.stApp [data-testid=stRadio] [data-testid=stWidgetLabel] p{color:#ccd3db;font-weight:600}
+.stApp [data-testid=stExpander] details{border:1px solid var(--stroke);border-radius:10px;background:#121519;color:#d5dbe3}
+.stApp [data-testid=stExpander] summary:hover{color:var(--lime)}
+.stApp [data-testid=stExpander] summary p{font-weight:550}
+.stApp [data-testid=stExpander] table{color:#d5dbe3}
+.stApp [data-testid=stExpander] :is(th,td){border-color:#373c45}
+.stApp [data-testid=stExpander] th{background:#252930}
+.stApp [data-testid=stFileUploaderFile] *{color:#d6dbe1}
+.stApp [data-testid=stRadioOption] [data-testid=stMarkdownContainer] p{font-weight:600;text-align:center}
+.stApp [data-testid=stRadioOption]>div,.stApp [data-testid=stRadioOption]>div>div{display:flex;align-items:center;justify-content:center;width:100%;height:100%;padding:0}
+.stApp [data-testid=stRadioOption]:has(input:checked) p{color:var(--lime)}
+.stApp [data-testid=stFileUploaderDropzone] button p{font-size:0}
+.stApp [data-testid=stFileUploaderDropzone] button p:after{content:"ファイルを選ぶ";font-size:14px}
+.stApp [data-testid=stFileUploaderDropzoneInstructions] span{font-size:0}
+.stApp [data-testid=stFileUploaderDropzoneInstructions] span:after{content:"ここにドラッグ＆ドロップ　｜　MP3 / WAV / M4A / FLAC";font-size:14px}
+.stApp [data-testid=stFileUploaderDropzone]{align-items:center}
+.stApp [data-testid=stFileUploaderDropzoneInstructions]{padding:0}
+.stApp [data-testid=stCaptionContainer] p,.stApp [data-testid=stCaptionContainer]{opacity:1;color:#b4bdc8}
+.stApp [data-testid=stTabs] [role=tab]:is(:hover,[aria-selected=true]) p{color:var(--lime)}
+.stApp [data-baseweb=tab-highlight]{background-color:var(--lime)}
+.stApp [data-testid=stProgress] [role=progressbar]>div>div{background-color:var(--lime)}
+.kf-foot{padding:12px 0 16px;color:#959faa;font-size:11px}
+.kf-values{display:grid;grid-template-columns:1.6fr 1fr 1fr 1fr;gap:12px}
+.kf-values>div{background:#0b0e12;padding:15px;border-radius:8px}
+.kf-values b{display:block;color:var(--lime);font:700 clamp(22px,3.3vw,32px)/1.3 ui-monospace,Menlo,monospace;letter-spacing:-.055em}
+.kf-values small{color:#b3bbc5}
+.kf-wave{height:84px;display:flex;gap:1px;align-items:center;background:repeating-linear-gradient(90deg,#fff1 0 1px,transparent 1px 12.5%),#0c0f12;position:relative}
+.kf-wave i{background:linear-gradient(#b6fa45,#4dce97);flex:1}
+.kf-wave em{height:100%;width:2px;background:#ffae52;position:absolute}
+.kf-axis{margin-top:6px}
+@media(max-width:700px){
+.stApp .block-container{padding:3.6rem 15px 20px}
+.kf-strip{font-size:10px;padding-bottom:10px}
+.kf-banner{padding:32px 0 23px}
+.kf-title{font-size:clamp(40px,11.7vw,65px);margin-bottom:8px}
+.kf-sub{font-size:13px;max-width:61%;line-height:1.65}
+.kf-art{width:44%;mask-image:linear-gradient(to right,transparent,#000 24%,#000 92%,transparent)}
+.kf-record{transform:translate(-50%,-50%) scale(.54);left:70%}
+.kf-arm{display:none}
+.st-key-deck,.st-key-result{padding:16px 14px;border-radius:13px}
+.kf-heading{font-size:17px}
+.kf-tag{font-size:10px}
+.stApp [data-testid=stFileUploaderDropzone]{flex-flow:column;gap:12px;padding:14px}
+.stApp [data-testid=stFileUploaderDropzone] button{width:100%;min-height:43px}
+.kf-values{grid-template-columns:1fr 1fr;gap:8px}
+.kf-values>div{padding:10px}
+.stApp [data-testid=stFileUploaderDropzoneInstructions] span:after{content:"MP3 / WAV / M4A / FLAC";font-size:12px}
+.kf-sub{font-size:clamp(11px,3.35vw,14px)}
+.kf-wave{gap:0}
+.kf-tag{letter-spacing:0}
+.kf-values b{font-size:clamp(17px,5.4vw,24px)}
+.kf-heading{flex-wrap:wrap}
+.kf-foot{font-size:10px;letter-spacing:.02em}
 }
 </style>
 """
@@ -270,335 +284,135 @@ def describe_failure(error: Exception) -> str:
             "- ブラウザを再読み込みしてから実行する"
         )
 
-    message = str(error).strip()
-
-    if message:
-        return f"解析できませんでした。\n\n**原因：** {message}"
-
-    return (
-        "解析できませんでした。\n\n"
-        f"**原因：** {type(error).__name__}"
-        "（詳細なメッセージがありません）\n\n"
-        "下の「技術的な詳細」を開くと、発生箇所が分かります。"
-    )
-
-
-def render_empty_state() -> None:
-    st.info(
-        "左側で曲と設定を選び、"
-        "「キーと転調を解析する」を押してください。"
-    )
-
-    st.markdown(
-        """
-**表示例**
-
-- `G Major（長調） / 9B`
-- `E Minor（短調） / 9A`
-"""
-    )
-
-
-def format_bpm_metric(details: dict[str, Any]) -> tuple[str, str | None]:
-    bpm = details.get("推定BPM")
-
-    if not bpm:
-        return "—", None
-
-    alt = details.get("BPMの倍半候補")
-    delta = f"倍/半の候補 {alt:.0f}" if alt else None
-    return f"{bpm:.0f} BPM", delta
-
-
-def render_summary_metrics(details: dict[str, Any]) -> None:
-    columns = st.columns(4)
-
-    columns[0].metric(
-        "推定主調",
-        details.get("推定主調", "—"),
-    )
-
-    bpm_value, bpm_delta = format_bpm_metric(details)
-    columns[1].metric(
-        "推定BPM",
-        bpm_value,
-        delta=bpm_delta,
-        delta_color="off",
-    )
-    columns[2].metric(
-        "参考信頼度",
-        (
-            f'{details.get("参考信頼度", "—")}%'
-            if details.get("参考信頼度") is not None
-            else "—"
-        ),
-    )
-    columns[3].metric(
-        "検出した転調",
-        f'{details.get("検出転調数", 0)}回',
-    )
-
-
-def render_dataframe(
-    dataframe: pd.DataFrame,
-    empty_message: str,
-) -> None:
-    if dataframe is None or dataframe.empty:
-        st.info(empty_message)
-        return
-
-    st.dataframe(
-        dataframe,
-        use_container_width=True,
-        hide_index=True,
-    )
+    if isinstance(error, ValueError):
+        if "秒以上" in str(error) or "短すぎ" in str(error) or "20分以内" in str(error):
+            return "前後の無音を除いて12秒以上、全体で20分以内の音源を選んでください。"
+        return "音源を読み取れませんでした。音程のある区間が含まれるか確認し、WAVやMP3に変換してお試しください。"
+    return "解析に失敗しました。時間をおいて再試行するか、別のファイルを選んでください。"
 
 
 def render_results() -> None:
-    stored = st.session_state.analysis_result
-
-    if not stored:
-        render_empty_state()
-        return
-
-    (
-        result_markdown,
-        segment_table,
-        boundary_table,
-        candidate_table,
-        details,
-    ) = stored
-
-    st.caption(
-        f'解析ファイル：{st.session_state.analysis_filename}'
-        + (
-            f'　／　処理時間：{st.session_state.analysis_elapsed:.1f}秒'
-            if st.session_state.analysis_elapsed is not None
-            else ""
-        )
-    )
-
-    render_summary_metrics(details)
-    st.markdown(result_markdown, unsafe_allow_html=True)
-
-    tab_segments, tab_boundaries, tab_candidates, tab_internal = st.tabs(
-        [
-            "区間ごとのキー",
-            "転調位置",
-            "主調候補",
-            "内部情報",
-        ]
-    )
-
-    with tab_segments:
-        render_dataframe(
-            segment_table,
-            "区間情報はありません。",
-        )
-
-    with tab_boundaries:
-        render_dataframe(
-            boundary_table,
-            "明確な転調境界は検出されませんでした。",
-        )
-
-    with tab_candidates:
-        render_dataframe(
-            candidate_table,
-            "候補ランキングを表示できませんでした。",
-        )
-
-    with tab_internal:
-        st.json(details)
+    markdown, segments, changes, candidates, details = st.session_state.analysis_result
+    key = details["推定主調"].split("（")[0]
+    bpm = float(details["推定BPM"] or 0)
+    stats = [
+        ("KEY", key),
+        ("CAMELOT", details["Camelot"]),
+        ("BPM", f"{bpm:g}" if bpm else "—"),
+        ("転調", str(details["検出転調数"]) + " 回"),
+    ]
+    with st.container(key="result"):
+        st.html('<div class="kf-heading"><span><i class="kf-led"></i>解析結果</span>'
+                f'<span class="kf-tag">{st.session_state.analysis_elapsed:.1f} SEC</span></div>')
+        st.text(st.session_state.analysis_filename)
+        st.html('<div class="kf-values">' + ''.join(
+            f'<div><small>{label}</small><b>{value}</b></div>'
+            for label, value in stats) + '</div>')
+        levels = details["音量グラフ"]
+        times = details["転調秒"]
+        duration = details["解析秒数"]
+        graph = ''.join(f'<i style="height:{v}%"></i>' for v in levels)
+        pins = ''.join(f'<em style="left:{100*t/duration:.2f}%"></em>' for t in times)
+        st.html(f'<div class="kf-wave" aria-hidden="true">{graph}{pins}</div>'
+                f'<div class="kf-axis"><span>0:00</span><span>{format_seconds(duration)}</span></div>')
+        st.caption("前後の無音を除いた音量の目安です。" + ("オレンジの線が転調候補です。" if times else "明確な転調は検出されませんでした。"))
+        st.caption(f'キーの参考信頼度 {details["参考信頼度"]:.0f}%　·　正解率ではありません。')
+        panels = st.tabs(["区間", "転調", "候補", "詳細"])
+        for panel, frame in zip(panels, [segments, changes, candidates]):
+            with panel:
+                if frame.empty:
+                    st.write("該当する区間はありません。")
+                else:
+                    st.dataframe(frame, width="stretch", hide_index=True)
+        with panels[3]:
+            st.markdown(markdown, unsafe_allow_html=True)
+            with st.expander("解析データ"):
+                st.json({k:v for k,v in details.items() if k not in {"ファイル名", "音量グラフ"}})
 
 
-st.set_page_config(
-    page_title=f"{APP_NAME} {APP_VERSION}",
-    page_icon="🎛️",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
+def clear_result():
+    for k in ("analysis_result", "analysis_signature", "analysis_filename", "analysis_elapsed"):
+        st.session_state[k] = None
 
+
+st.set_page_config(page_title="KeyFinder | キー・BPM・転調解析", page_icon="🎛️", layout="wide")
 initialize_state()
-st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
+st.html(CUSTOM_CSS)
 
-st.markdown(
-    f"""
-<section class="aryth-hero">
-  <h1 class="aryth-title">{APP_NAME}</h1>
-  <p class="aryth-subtitle">
-    楽曲のキー、Camelot表記、BPM、複数回の転調、
-    元キーへの復帰を自動解析する実験版ツールです。
-  </p>
-  <div class="aryth-badges">
-    <span class="aryth-badge">{APP_VERSION}</span>
-    <span class="aryth-badge">Major＝長調＝Camelot B</span>
-    <span class="aryth-badge">Minor＝短調＝Camelot A</span>
-  </div>
-</section>
-""",
-    unsafe_allow_html=True,
-)
-
-st.markdown(
-    """
-<div class="aryth-notice">
-<strong>対応目安：</strong>
-MP3 / WAV / M4A / FLAC、12秒以上20分以内<br>
-<strong>おすすめ：</strong>
-最初は「標準」。短い転調や元キーへの復帰を探すときは
-「高め」を試してください。
+HEADER = """
+<div class="kf-strip">
+  <span><span class="kf-logo" aria-hidden="true"><i style="height:8px"></i><i style="height:17px"></i><i style="height:24px"></i><i style="height:13px"></i><i style="height:19px"></i></span>DJ AUDIO ANALYZER</span>
+  <b>完全無料</b>
 </div>
-""",
-    unsafe_allow_html=True,
-)
-
-with st.sidebar:
-    st.header("解析設定")
-
-    with st.form(
-        "analysis_form",
-        clear_on_submit=False,
-        border=False,
-    ):
-        uploaded_file = st.file_uploader(
-            "解析する曲",
-            type=SUPPORTED_EXTENSIONS,
-            accept_multiple_files=False,
-            help=(
-                f"最大{MAX_UPLOAD_MB}MB。"
-                "アップロード音源は一時処理後に削除されます。"
-            ),
-        )
-
-        sensitivity = st.radio(
-            "転調検出の感度",
-            [
-                "低め（誤検出を抑える）",
-                "標準",
-                "高め（短い転調も拾う）",
-            ],
-            index=1,
-            help=(
-                "誤検出が多い場合は低め、"
-                "短い転調や復帰を探す場合は高め。"
-            ),
-        )
-
-        notation = st.radio(
-            "異名同音の表記",
-            ["♯優先", "♭優先"],
-            index=0,
-            horizontal=True,
-            help="F♯ / G♭のような表記方法を選びます。",
-        )
-
-        submitted = st.form_submit_button(
-            "キーと転調を解析する",
-            type="primary",
-            use_container_width=True,
-        )
-
+<div class="kf-banner">
+  <div class="kf-art" aria-hidden="true"><div class="kf-record"><div class="kf-label">KeyFinder<small>33 ⅓ RPM</small></div></div><div class="kf-arm"></div></div>
+  <div class="kf-title" role="heading" aria-level="1">Key<span>Finder</span></div>
+  <div class="kf-sub">キー・BPM・転調を一括解析。<br>Camelot表記にも対応。</div>
+</div>
+"""
+st.html(HEADER)
+sensitivities = {"低め": "低め（誤検出を抑える）", "標準": "標準", "高め": "高め（短い転調も拾う）"}
+with st.container(key="deck"):
+    st.html('<div class="kf-heading"><span><i class="kf-led"></i>音源を選択</span>'
+            '<span class="kf-tag">12秒〜20分　/　最大300 MB</span></div>')
+    uploaded_file = st.file_uploader(
+        "音源ファイルを選ぶ", type=SUPPORTED_EXTENSIONS,
+        max_upload_size=MAX_UPLOAD_MB, label_visibility="collapsed", on_change=clear_result,
+    )
     if uploaded_file is not None:
         st.audio(uploaded_file)
-
-    st.divider()
-
-    with st.expander("Major / Minor・Camelot対応表"):
-        st.markdown(KEY_GUIDE)
-
-    with st.expander("解析の注意点"):
-        st.markdown(
-            """
-- 自動判定のため、必ず正解するわけではありません。
-- **相対長調と相対短調（例：C Major と A Minor）は構成音がまったく同じ**
-  なので、自動判定では原理的に取り違えが起きます。
-  結果が相対調になっていないか、耳で確認してください。
-- 転調の前後で、使われる音階が変わったかを確認します。
-  同じ音階の中で目立つコードが変わった場合や、C Major と A Minor のような
-  平行調の間の移動は、転調に数えない方針です。
-- 短い転調や、前後の音階の違いが小さい転調は見逃す場合があります。
-- コード感の薄い曲やドラム中心の曲では精度が下がります。
-- **BPMは実際の2倍・半分（例：150と75）を取り違えることがあります。**
-  拍だけでは倍か半かを原理的に決められないため、
-  もう一方の候補も併記しています。信頼度が低いときは両方を確認してください。
-"""
-        )
-
-if submitted:
-    if uploaded_file is None:
-        st.error("解析する音声ファイルを選択してください。")
-    else:
+    st.caption("選択した音源は解析用サーバーに送信されます。")
+    a, b = st.columns([1.22, 1], gap="small")
+    with a:
+        choice = st.radio("転調検出の感度", list(sensitivities), index=1, horizontal=True, width="stretch",
+                          help="誤検出を減らすときは低め、短い転調を探すときは高めに設定してください。", on_change=clear_result)
+        sensitivity = sensitivities[choice]
+    with b:
+        notation = st.radio("キーの表記", ["♯優先", "♭優先"], horizontal=True, width="stretch",
+                            help="同じ高さの音を F♯ または G♭ のように表記します。", on_change=clear_result)
+    submitted = st.button("解析する", icon=":material/graphic_eq:", type="primary", width="stretch",
+                          disabled=uploaded_file is None)
+    if submitted and uploaded_file is not None:
         file_bytes = uploaded_file.getvalue()
-        upload_size_mb = len(file_bytes) / (1024 * 1024)
-
-        if upload_size_mb > MAX_UPLOAD_MB:
-            st.error(
-                f"ファイルが大きすぎます。"
-                f"{MAX_UPLOAD_MB}MB以下にしてください。"
-            )
+        signature = file_signature(file_bytes, sensitivity, notation)
+        if signature != st.session_state.analysis_signature:
+            started_at = time.perf_counter()
+            try:
+                result = analyze_uploaded_audio(file_bytes, uploaded_file.name, sensitivity, notation)
+                st.session_state.analysis_result = result
+                st.session_state.analysis_signature = signature
+                st.session_state.analysis_filename = uploaded_file.name
+                st.session_state.analysis_elapsed = time.perf_counter() - started_at
+            except Exception as error:
+                clear_result()
+                st.error(describe_failure(error))
         else:
-            signature = file_signature(
-                file_bytes=file_bytes,
-                sensitivity=sensitivity,
-                notation=notation,
-            )
+            st.toast("同じ音源と設定の解析結果を表示しています。")
 
-            if (
-                signature == st.session_state.analysis_signature
-                and st.session_state.analysis_result is not None
-            ):
-                st.toast("同じ設定の解析結果を再表示しました。")
-            else:
-                started_at = time.perf_counter()
+if st.session_state.analysis_result is not None:
+    if "音量グラフ" in st.session_state.analysis_result[-1]:
+        render_results()
+    else:
+        clear_result()
 
-                try:
-                    with st.status(
-                        "音声を解析しています…",
-                        expanded=True,
-                    ) as status:
-                        result = analyze_uploaded_audio(
-                            file_bytes=file_bytes,
-                            filename=uploaded_file.name,
-                            sensitivity=sensitivity,
-                            notation=notation,
-                        )
-                        status.update(
-                            label="解析が完了しました！",
-                            state="complete",
-                            expanded=False,
-                        )
+with st.expander("音源の取り扱いと使い方"):
+    st.markdown("""
+音源を選ぶと、Streamlit Community Cloud 上のサーバーに送信されます。
+利用できる権利のある音源を選び、機密性の高い音源のアップロードはお控えください。
 
-                    st.session_state.analysis_result = result
-                    st.session_state.analysis_signature = signature
-                    st.session_state.analysis_filename = uploaded_file.name
-                    st.session_state.analysis_elapsed = (
-                        time.perf_counter() - started_at
-                    )
-                    st.toast("解析完了！")
+「解析する」を押すと一時ファイルを作成し、処理が終わると削除を試みます。
+ファイル選択欄の音源はメモリに残ることがあります。使用後はファイル名の横の × で音源と結果を画面から外せます。
+このアプリに音源の公開や恒久保存を目的とした機能はありません。
 
-                except Exception as error:
-                    st.session_state.analysis_result = None
-                    st.session_state.analysis_signature = None
-                    st.error(describe_failure(error))
-                    with st.expander("技術的な詳細"):
-                        st.code(
-                            "".join(
-                                traceback.format_exception(
-                                    type(error),
-                                    error,
-                                    error.__traceback__,
-                                )
-                            ),
-                            language="text",
-                        )
-
-st.header("解析結果")
-render_results()
-
-st.markdown(
-    """
-
-""",
-    unsafe_allow_html=True,
-)
+転調検出は「標準」から試してください。短い転調を探すなら「高め」、誤検出が多いときは「低め」がおすすめです。
+""")
+with st.expander("Camelot対応表　／　全24キー"):
+    st.markdown(KEY_GUIDE)
+with st.expander("判定精度について"):
+    st.markdown("""
+- キーとBPMは自動推定です。音程のない打楽器が中心の区間では精度が下がります。
+- C Major と A Minor のような平行調は構成音が同じで、取り違えることがあります。平行調間の移動は転調に数えません。
+- 転調位置は前後の無音を除いた時間です。短い転調や音階の変化が小さい転調を見逃す場合があります。
+- BPMは実際の倍や半分になる場合があります。詳細の候補も参考にしてください。
+""")
+st.html(f'<div class="kf-foot"><span>KeyFinder　/　{APP_VERSION}</span><span>BY ARYTH</span></div>')
