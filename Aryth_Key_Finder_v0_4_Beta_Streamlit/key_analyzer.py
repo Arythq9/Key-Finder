@@ -1,4 +1,4 @@
-"""KeyFinder v0.7.2 Beta — analysis engine."""
+"""KeyFinder v0.8.0 Beta — analysis engine."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import pandas as pd
 
 
 # ============================================================
-# KeyFinder v0.7.2 Beta — analysis engine
+# KeyFinder v0.8.0 Beta — analysis engine
 # ・転調しない曲では従来の全体判定を維持
 # ・複数の時間幅で調性変化を探すハイブリッド検出
 # ・転調位置の検出と、転調後キーの推定を分離
@@ -261,9 +261,8 @@ def harmonic_family(key_index: int) -> int:
 
 def format_seconds(seconds: float) -> str:
     seconds = max(0.0, float(seconds))
-    minutes = int(seconds // 60)
-    remaining = seconds - minutes * 60
-    return f"{minutes}:{remaining:04.1f}"
+    minutes, ticks = divmod(round(seconds * 10), 600)
+    return f"{minutes}:{ticks / 10:04.1f}"
 
 
 def format_shift(semitones: int) -> str:
@@ -2144,6 +2143,10 @@ def boundary_confidence(boundary: dict[str, Any]) -> float:
 
 
 def trim_silence(y: np.ndarray, top_db: float = 42.0) -> np.ndarray:
+    return _trim_with_offset(y, top_db)[0]
+
+
+def _trim_with_offset(y: np.ndarray, top_db: float) -> tuple[np.ndarray, int]:
     """
     前後の無音を削る。
 
@@ -2156,7 +2159,7 @@ def trim_silence(y: np.ndarray, top_db: float = 42.0) -> np.ndarray:
     frame_count = len(y) // hop
 
     if frame_count < 2:
-        return y
+        return y, 0
 
     frames = y[: frame_count * hop].reshape(frame_count, hop)
 
@@ -2167,18 +2170,18 @@ def trim_silence(y: np.ndarray, top_db: float = 42.0) -> np.ndarray:
     peak = float(energy.max())
 
     if peak <= 0.0:
-        return y
+        return y, 0
 
     threshold = peak * (10.0 ** (-float(top_db) / 20.0))
     loud = np.flatnonzero(energy > threshold)
 
     if loud.size == 0:
-        return y
+        return y, 0
 
     start = int(loud[0]) * hop
     end = min(len(y), (int(loud[-1]) + 1) * hop)
 
-    return y[start:end]
+    return y[start:end], start
 
 
 def estimate_tuning_semitones(harmonic: np.ndarray, sr: int) -> float:
@@ -2788,7 +2791,9 @@ def analyze_audio_file(
 
     y = np.nan_to_num(y, copy=False)
 
-    y = trim_silence(y, top_db=42.0)
+    source_duration = len(y) / sr
+    y, start_sample = _trim_with_offset(y, top_db=42.0)
+    offset = start_sample / sr
     duration = len(y) / sr
 
     if duration < MIN_AUDIO_SECONDS:
@@ -3009,7 +3014,7 @@ def analyze_audio_file(
         seen_keys.add(after_key)
 
         boundary_lines.append(
-            f'・{format_seconds(boundary["time"])}頃: '
+            f'・{format_seconds(offset + boundary["time"])}頃: '
             f'{key_name(before_key, notation)} → '
             f'{key_name(after_key, notation)} '
             f'（{format_shift(boundary["shift"])}／{transition_type}）'
@@ -3024,8 +3029,8 @@ def analyze_audio_file(
     if tempo_changed:
         tempo_row_lines = []
         for index, seg in enumerate(tempo_segments):
-            start_text = format_seconds(seg["start"])
-            end_text = format_seconds(seg["end"])
+            start_text = format_seconds(offset + seg["start"])
+            end_text = format_seconds(offset + seg["end"])
             alt_text = f'{seg["alt_bpm"]:.0f} BPM' if seg["alt_bpm"] else "—"
             confidence_text = f'{seg["confidence"] * 100:.0f}%'
             tempo_row_lines.append(
@@ -3124,8 +3129,8 @@ def analyze_audio_file(
         [
             {
                 "区間": index + 1,
-                "開始": format_seconds(segment["start"]),
-                "終了": format_seconds(segment["end"]),
+                "開始": format_seconds(offset + segment["start"]),
+                "終了": format_seconds(offset + segment["end"]),
                 "長さ": format_seconds(segment["duration"]),
                 "推定キー": key_name(segment["final_key"], notation),
                 "Camelot": camelot_code(segment["final_key"]),
@@ -3143,7 +3148,7 @@ def analyze_audio_file(
     boundary_table = pd.DataFrame(
         [
             {
-                "転調位置": format_seconds(boundary["time"]),
+                "転調位置": format_seconds(offset + boundary["time"]),
                 "推定移調量": format_shift(boundary["shift"]),
                 "転調前": key_name(
                     final_segments[index]["final_key"],
@@ -3230,7 +3235,9 @@ def analyze_audio_file(
     details = {
         "Camelot": camelot_code(main_key_index),
         "音量グラフ": levels.astype(int).tolist(),
-        "転調秒": [float(boundary["time"]) for boundary in boundaries],
+        "音源秒数": float(source_duration),
+        "先頭無音秒": float(offset),
+        "転調秒": [float(offset + boundary["time"]) for boundary in boundaries],
         "解析秒数": float(duration),
         "ファイル名": Path(audio_path).name,
         "推定主調": main_key_text,
@@ -3242,8 +3249,8 @@ def analyze_audio_file(
         "テンポ区間数": len(tempo_segments),
         "テンポ区間": [
             {
-                "開始": format_seconds(seg["start"]),
-                "終了": format_seconds(seg["end"]),
+                "開始": format_seconds(offset + seg["start"]),
+                "終了": format_seconds(offset + seg["end"]),
                 "BPM": round(seg["bpm"], 1),
                 "倍半候補": round(seg["alt_bpm"], 1),
                 "信頼度": round(seg["confidence"] * 100.0, 1),
@@ -3263,7 +3270,7 @@ def analyze_audio_file(
         "抑制した疑似転調数": len(suppressed_boundaries),
         "抑制した疑似転調": [
             {
-                "位置": format_seconds(boundary["time"]),
+                "位置": format_seconds(offset + boundary["time"]),
                 "移調量": format_shift(boundary.get("shift", 0)),
                 "理由": boundary.get(
                     "suppression_reason",
@@ -3285,4 +3292,4 @@ def analyze_audio_file(
     )
 
 
-print("KeyFinder v0.7.2 Beta engine ready.")
+print("KeyFinder v0.8.0 Beta engine ready.")

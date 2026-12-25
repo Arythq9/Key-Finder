@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gc
+from html import escape
 import hashlib
 import os
 import tempfile
@@ -14,7 +15,7 @@ import streamlit as st
 import key_analyzer
 
 # A hot deployment may leave the earlier engine in the Streamlit worker.
-if "v0.6.0" in (key_analyzer.__doc__ or ""):
+if "v0.8.0" not in (key_analyzer.__doc__ or ""):
     from importlib import reload
     reload(key_analyzer)
 
@@ -23,7 +24,7 @@ format_seconds = key_analyzer.format_seconds
 
 
 APP_NAME = "KeyFinder"
-APP_VERSION = "v0.7.2 Beta"
+APP_VERSION = "v0.8.0 Beta"
 
 SUPPORTED_EXTENSIONS = ["mp3", "wav", "m4a", "flac"]
 MAX_UPLOAD_MB = 300
@@ -133,7 +134,34 @@ CUSTOM_CSS = """
 .kf-values small{color:#b3bbc5}
 .kf-wave{height:84px;display:flex;gap:1px;align-items:center;background:repeating-linear-gradient(90deg,#fff1 0 1px,transparent 1px 12.5%),#0c0f12;position:relative}
 .kf-wave i{background:linear-gradient(#b6fa45,#4dce97);flex:1}
-.kf-wave em{height:100%;width:2px;background:#ffae52;position:absolute}
+.kf-values{grid-template-columns:1.45fr 1fr 1.5fr .85fr}
+.kf-values .kf-alt{font-size:.65em;color:#d1dfeb;white-space:nowrap}
+.kf-map{--cue:#ffb368;color:#ecf1f6;font-variant-numeric:tabular-nums}
+.kf-map button{appearance:none;color:inherit;font:inherit;cursor:pointer;border:0}
+.kf-map button:focus-visible{outline:2px solid white;outline-offset:2px}
+.kf-map .kf-wave{margin-top:10px;gap:0;border-radius:7px}
+.kf-bars{display:flex;align-items:center;position:absolute;height:100%;gap:1px}
+.kf-map .kf-pin{position:absolute;top:0;bottom:0;transform:translateX(-50%);width:20px;background:linear-gradient(90deg,transparent 44%,var(--cue) 44% 56%,transparent 56%);padding:0}
+.kf-pin span,.kf-num{background:var(--cue);color:#121315;border-radius:5px;display:grid;place-items:center;width:21px;height:21px;font:bold 13px monospace}
+.kf-pin span{position:absolute;top:0;left:0}
+.kf-pin:nth-of-type(even) span{top:auto;bottom:0}
+.kf-map .kf-playhead{position:absolute;top:0;bottom:0;width:2px;background:white;box-shadow:0 0 6px black;pointer-events:none}
+.kf-map .kf-row{display:grid;grid-template-columns:24px 78px 1fr auto 26px;align-items:center;width:100%;gap:12px;background:#101419;border:1px solid #343b42;border-radius:9px;text-align:left;margin-top:7px;padding:11px 14px;line-height:1.3}
+.kf-map .kf-row:hover,.kf-map .kf-row.active{background:#28221c;border-color:var(--cue)}
+.kf-map .kf-row.active .kf-play,.kf-map .kf-pin.active span{background:var(--lime);color:#101419}
+.kf-time{font:bold 16px ui-monospace,monospace;color:var(--cue)}
+.kf-shift{font-weight:700;font-size:14px;color:#ccdae6}
+.kf-map .kf-play{display:grid;place-items:center;border-radius:50%;background:#2c333b;width:26px;height:26px;font-size:12px}
+.kf-note{color:#bbc3cb;font-size:13px;margin:10px 0 2px}
+@media(max-width:700px){
+.kf-bars{gap:0}
+.kf-map .kf-row{grid-template-columns:21px 66px 1fr 24px;gap:4px 9px;padding:10px}
+.kf-time{font-size:14px}
+.kf-change{grid-area:2/2/3/5;font-size:14px}
+.kf-shift{font-size:12px;text-align:right}
+.kf-values .kf-alt{display:inline-block;font-size:15px}
+}
+
 .kf-axis{margin-top:6px}
 @media(max-width:700px){
 .stApp .block-container{padding:3.6rem 15px 20px}
@@ -299,10 +327,109 @@ def describe_failure(error: Exception) -> str:
     return "解析に失敗しました。時間をおいて再試行するか、別のファイルを選んでください。"
 
 
+# Only static code runs here. The audio stays in the existing Streamlit player.
+CUE_SCRIPT = """
+<script>
+(() => {
+  const map = document.querySelector('.kf-map');
+  if (!map) return;
+  const message = map.querySelector('.kf-note');
+  const help = message.textContent;
+  const head = map.querySelector('.kf-playhead');
+  const buttons = [...map.querySelectorAll('button[data-cue]')];
+  const player = document.querySelector('.st-key-deck audio');
+  if (!player) {
+    message.textContent = '試聴できない場合は、上のプレーヤーで時刻を指定してください。';
+    return;
+  }
+  if (player.kfCleanup) player.kfCleanup();
+  const events = new AbortController();
+  const options = {signal: events.signal};
+  let selected = null, stop = 0;
+  function select(id) {
+    selected = id;
+    buttons.forEach(button => {
+      const active = button.dataset.cue === id;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+      const icon = button.querySelector('.kf-play');
+      if (icon) icon.textContent = active ? 'Ⅱ' : '▶';
+    });
+    if (!id) message.textContent = help;
+  }
+  function update() {
+    if (!map.isConnected) {events.abort(); return;}
+    head.style.left = Math.min(100, player.currentTime / Number(map.dataset.duration) * 100) + '%';
+    if (selected && player.currentTime >= stop) player.pause();
+  }
+  player.kfCleanup = () => events.abort();
+  player.addEventListener('timeupdate', update, options);
+  player.addEventListener('pause', () => select(null), options);
+  buttons.forEach(button => button.addEventListener('click', async () => {
+    const id = button.dataset.cue;
+    if (selected === id && !player.paused) {player.pause(); return;}
+    const time = Number(button.dataset.time);
+    stop = time + 5;
+    select(id);
+    message.textContent = '試聴中　' + button.getAttribute('aria-label') + '　／　もう一度押すと停止';
+    try {
+      player.currentTime = Math.max(0, time - 5);
+      await player.play();
+    } catch {
+      if (selected !== id) return;
+      select(null);
+      message.textContent = '上のプレーヤーで再生してください。再生できない場合は、WAVまたはMP3でお試しください。';
+    }
+  }, options));
+  update();
+})();
+</script>
+"""
+
+
+def render_cues(changes, details):
+    times = details["転調秒"]
+    duration = details.get("音源秒数", details["解析秒数"])
+    offset = details.get("先頭無音秒", 0)
+    levels = details["音量グラフ"]
+    bars = ''.join(f'<i style="height:{int(v)}%"></i>' for v in levels)
+    pins, rows = [], []
+    for n, (time_sec, row) in enumerate(zip(times, changes.to_dict("records")), 1):
+        stamp = format_seconds(time_sec)
+        before, after = (escape(row[k].split("（")[0]) for k in ("転調前", "転調後"))
+        shift = escape(row["推定移調量"])
+        if row["種類"] == "元キーへ復帰":
+            shift += " · 復帰"
+        label = f'{n}番　{stamp}　{before} → {after}　{shift}'
+        attrs = (f'type="button" data-cue="{n}" data-time="{float(time_sec)}" '
+                 f'aria-label="{label}" aria-pressed="false"')
+        pins.append(f'<button class="kf-pin" {attrs} style="left:{100*time_sec/duration:.3f}%">'
+                    f'<span>{n}</span></button>')
+        rows.append(f'<button class="kf-row" {attrs}><span class="kf-num">{n}</span>'
+                    f'<span class="kf-time">{stamp}</span><span class="kf-change">{before} → {after}</span>'
+                    f'<span class="kf-shift">{shift}</span><span class="kf-play">▶</span></button>')
+    note = "番号か行を押すと、転調の前後5秒を試聴できます。" if times else "明確な転調は検出されませんでした。"
+    st.html(
+        f'<div class="kf-map" data-duration="{float(duration)}">'
+        '<div class="kf-heading">転調マップ<span class="kf-tag">音源先頭からの時刻</span></div>'
+        f'<div class="kf-wave"><div class="kf-bars" aria-hidden="true" '
+        f'style="left:{100*offset/duration:.3f}%;width:{100*details["解析秒数"]/duration:.3f}%">{bars}</div>'
+        f'{"".join(pins)}<span class="kf-playhead"></span></div>'
+        f'<div class="kf-axis"><span>0:00</span><span>{format_seconds(duration)}</span></div>'
+        f'<div class="kf-note" role="status">{note}</div>{"".join(rows)}</div>'
+        + (CUE_SCRIPT if times else ""),
+        unsafe_allow_javascript=True,
+    )
+
+
 def render_results() -> None:
     markdown, segments, changes, candidates, details = st.session_state.analysis_result
     key = details["推定主調"].split("（")[0]
     bpm = float(details["推定BPM"] or 0)
+    alt = float(details.get("BPMの倍半候補") or 0)
+    tempo = f"{bpm:g}" if bpm else "—"
+    if bpm and alt and bpm != alt:
+        tempo += f' <span class="kf-alt">/ {alt:g}</span>'
     code = details.get("Camelot")
     if not code:
         match = segments.loc[segments["推定キー"] == details["推定主調"], "Camelot"]
@@ -310,7 +437,7 @@ def render_results() -> None:
     stats = [
         ("KEY", key),
         ("CAMELOT", code),
-        ("BPM", f"{bpm:g}" if bpm else "—"),
+        ("BPM · 倍／半分" if alt else "BPM", tempo),
         ("転調", str(details["検出転調数"]) + " 回"),
     ]
     with st.container(key="result"):
@@ -321,14 +448,7 @@ def render_results() -> None:
             f'<div><small>{label}</small><b>{value}</b></div>'
             for label, value in stats) + '</div>')
         if details.get("音量グラフ"):
-            levels = details["音量グラフ"]
-            times = details["転調秒"]
-            duration = details["解析秒数"]
-            graph = ''.join(f'<i style="height:{v}%"></i>' for v in levels)
-            pins = ''.join(f'<em style="left:{100*t/duration:.2f}%"></em>' for t in times)
-            st.html(f'<div class="kf-wave" aria-hidden="true">{graph}{pins}</div>'
-                    f'<div class="kf-axis"><span>0:00</span><span>{format_seconds(duration)}</span></div>')
-            st.caption("前後の無音を除いた音量の目安です。" + ("オレンジの線が転調候補です。" if times else "明確な転調は検出されませんでした。"))
+            render_cues(changes, details)
         st.caption(f'キーの参考信頼度 {details["参考信頼度"]:.0f}%　·　正解率ではありません。')
         panels = st.tabs(["区間", "転調", "候補", "詳細"])
         for panel, frame in zip(panels, [segments, changes, candidates]):
@@ -373,7 +493,8 @@ with st.container(key="deck"):
         max_upload_size=MAX_UPLOAD_MB, label_visibility="collapsed", on_change=clear_result,
     )
     if uploaded_file is not None:
-        st.audio(uploaded_file)
+        mime = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".flac": "audio/flac", ".wav": "audio/wav"}
+        st.audio(uploaded_file, format=mime.get(Path(uploaded_file.name).suffix.lower(), "audio/wav"))
     st.caption("選択した音源は解析用サーバーに送信されます。")
     a, b = st.columns([1.22, 1], gap="small")
     with a:
@@ -414,6 +535,8 @@ with st.expander("音源の取り扱いと使い方"):
 ファイル選択欄の音源はメモリに残ることがあります。使用後はファイル名の横の × で音源と結果を画面から外せます。
 このアプリに音源の公開や恒久保存を目的とした機能はありません。
 
+転調マップの番号や行を押すと、転調の5秒前から5秒後まで試聴できます。BPMは推定値の右に倍または半分の候補を表示します。
+
 転調検出は「標準」から試してください。短い転調を探すなら「高め」、誤検出が多いときは「低め」がおすすめです。
 """)
 with st.expander("Camelot対応表　／　全24キー"):
@@ -422,7 +545,7 @@ with st.expander("判定精度について"):
     st.markdown("""
 - キーとBPMは自動推定です。音程のない打楽器が中心の区間では精度が下がります。
 - C Major と A Minor のような平行調は構成音が同じで、取り違えることがあります。平行調間の移動は転調に数えません。
-- 転調位置は前後の無音を除いた時間です。短い転調や音階の変化が小さい転調を見逃す場合があります。
+- 転調位置は元の音源の先頭からの推定時刻です。短い転調や音階の変化が小さい転調を見逃す場合があります。
 - BPMは実際の倍や半分になる場合があります。詳細の候補も参考にしてください。
 """)
 st.html(f'<div class="kf-foot"><span>KeyFinder　/　{APP_VERSION}</span><span>BY ARYTH</span></div>')
