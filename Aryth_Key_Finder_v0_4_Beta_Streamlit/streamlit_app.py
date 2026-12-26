@@ -24,7 +24,7 @@ format_seconds = key_analyzer.format_seconds
 
 
 APP_NAME = "KeyFinder"
-APP_VERSION = "v0.8.1 Beta"
+APP_VERSION = "v0.8.2 Beta"
 
 SUPPORTED_EXTENSIONS = ["mp3", "wav", "m4a", "flac"]
 MAX_UPLOAD_MB = 300
@@ -488,6 +488,7 @@ sensitivities = {"低め": "低め（誤検出を抑える）", "標準": "標�
 with st.container(key="deck"):
     st.html('<div class="kf-heading"><span><i class="kf-led"></i>音源を選択</span>'
             '<span class="kf-tag">12秒〜20分　/　最大300 MB</span></div>')
+    st.caption("音源を選ぶとサーバーに送信されます。KeyFinderは音源をこの画面での解析と試聴にのみ使用し、長期保存しません。")
     uploaded_file = st.file_uploader(
         "音源ファイルを選ぶ", type=SUPPORTED_EXTENSIONS,
         max_upload_size=MAX_UPLOAD_MB, label_visibility="collapsed", on_change=clear_result,
@@ -495,7 +496,6 @@ with st.container(key="deck"):
     if uploaded_file is not None:
         mime = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".flac": "audio/flac", ".wav": "audio/wav"}
         st.audio(uploaded_file, format=mime.get(Path(uploaded_file.name).suffix.lower(), "audio/wav"))
-    st.caption("選択した音源は解析用サーバーに送信されます。")
     a, b = st.columns([1.22, 1], gap="small")
     with a:
         choice = st.radio("転調検出の感度", list(sensitivities), index=1, horizontal=True, width="stretch",
@@ -528,12 +528,16 @@ if st.session_state.analysis_result is not None:
 
 with st.expander("音源の取り扱いと使い方"):
     st.markdown("""
-音源を選ぶと、Streamlit Community Cloud 上のサーバーに送信されます。
-利用できる権利のある音源を選び、機密性の高い音源のアップロードはお控えください。
+**音源はいつ送信されますか？**
 
-「解析する」を押すと一時ファイルを作成し、処理が終わると削除を試みます。
-ファイル選択欄の音源はメモリに残ることがあります。使用後はファイル名の横の × で音源と結果を画面から外せます。
-このアプリに音源の公開や恒久保存を目的とした機能はありません。
+ファイルを選んだ時点で、Streamlit Community Cloud のサーバーに送信されます。
+利用する権利のある音源を選び、機密性の高い音源のアップロードはお控えください。
+
+**解析後も音源は残りますか？**
+
+解析用の一時ファイルは、処理の終了時に自動で削除する仕組みです。
+試聴や再解析のため、選択中の音源はサーバーのメモリに一時的に残ります。
+使い終わったら、ファイル名の横の **×** を押すと、音源の選択が解除され、解析結果も画面から消えます。
 
 転調マップの番号や行を押すと、転調の5秒前から5秒後まで試聴できます。BPMは推定値の右に倍または半分の候補を表示します。
 
