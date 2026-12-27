@@ -24,7 +24,7 @@ format_seconds = key_analyzer.format_seconds
 
 
 APP_NAME = "KeyFinder"
-APP_VERSION = "v0.8.2 Beta"
+APP_VERSION = "v0.8.3 Beta"
 
 SUPPORTED_EXTENSIONS = ["mp3", "wav", "m4a", "flac"]
 MAX_UPLOAD_MB = 300
@@ -552,4 +552,11 @@ with st.expander("判定精度について"):
 - 転調位置は元の音源の先頭からの推定時刻です。短い転調や音階の変化が小さい転調を見逃す場合があります。
 - BPMは実際の倍や半分になる場合があります。詳細の候補も参考にしてください。
 """)
+with st.container(key="feedback", border=True):
+    st.html('<div class="kf-heading"><span><i class="kf-led"></i>お問い合わせ・不具合報告</span></div>')
+    st.write("判定の誤りや使いにくい点、追加してほしい機能をお知らせください。"
+             "転調のご報告には、曲名と該当する時刻があると助かります。")
+    st.caption("匿名で送信できます。回答は改善のためにAIで分類・要約します。個人情報や音源のURLは記入しないでください。個別の返信はできません。")
+    st.link_button("Googleフォームを開く", "https://docs.google.com/forms/d/e/1FAIpQLSdJakasGC3xpN3h1u2V6T48DcWVus0x3l3NTFVPXzp9q-f8vg/viewform", icon=":material/open_in_new:", width="stretch")
+
 st.html(f'<div class="kf-foot"><span>KeyFinder　/　{APP_VERSION}</span><span>BY ARYTH</span></div>')
