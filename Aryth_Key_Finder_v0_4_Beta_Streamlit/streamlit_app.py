@@ -23,11 +23,12 @@ format_seconds = key_analyzer.format_seconds
 
 
 APP_NAME = "KeyFinder"
-APP_VERSION = "v0.9.0 Public Beta"
+APP_VERSION = "v0.9.1 Public Beta"
 
 SUPPORTED_EXTENSIONS = ["mp3", "wav", "m4a", "flac"]
 MAX_UPLOAD_MB = 300
 MAX_TRACKS = 10
+FEEDBACK_URL = "https://docs.google.com/forms/d/e/1FAIpQLSdJakasGC3xpN3h1u2V6T48DcWVus0x3l3NTFVPXzp9q-f8vg/viewform"
 
 
 KEY_GUIDE = """
@@ -523,6 +524,7 @@ with st.container(key="deck"):
     st.html('<div class="kf-heading"><span><i class="kf-led"></i>音源を選択</span>'
             '<span class="kf-tag">1曲 12秒〜20分</span></div>')
     st.caption("音源を選ぶとサーバーに送信されます。KeyFinderは音源をこの画面での解析と試聴にのみ使用し、長期保存しません。")
+    st.caption("音源を選ぶ前に、ページ下部の「利用規約」と「プライバシーポリシー」をご確認ください。")
     st.caption("複数選択可　·　最大10曲、合計300 MBまで")
     tracks = st.file_uploader(
         "音源ファイルを選ぶ", type=SUPPORTED_EXTENSIONS,
@@ -577,7 +579,7 @@ with st.expander("音源の取り扱いと使い方"):
 
 **解析後も音源は残りますか？**
 
-解析用の一時ファイルは、処理の終了時に自動で削除する仕組みです。
+解析用の一時ファイルは、処理の終了時に自動で削除を試みます。
 試聴や再解析のため、選択中の音源はサーバーのメモリに一時的に残ります。
 使い終わったら、ファイル名の横の **×** を押すと、音源の選択が解除され、解析結果も画面から消えます。
 
@@ -594,11 +596,75 @@ with st.expander("判定精度について"):
 - 転調位置は元の音源の先頭からの推定時刻です。短い転調や音階の変化が小さい転調を見逃す場合があります。
 - BPMは実際の倍や半分になる場合があります。詳細の候補も参考にしてください。
 """)
+with st.expander("利用規約"):
+    st.markdown(f"""
+**KeyFinder のご利用にあたって**　｜　2026年12月30日制定
+
+Aryth が提供する KeyFinder は、音源のキー・BPM・転調を推定する無料のベータ版サービスです。
+ご利用にはこの規約が適用されます。内容に同意のうえ、音源を選択してください。
+
+**1. 利用できる音源**
+
+ご自身で制作した音源など、サーバーへの送信・解析・試聴に必要な権利や許諾がある音源だけを選んでください。
+音源の権利は元の権利者に帰属します。運営者は、解析と試聴に必要な範囲で音源を一時的に複製・処理します。
+
+**2. 禁止事項**
+
+第三者の著作権・プライバシーなどを侵害する行為、不正アクセス、利用制限の回避、過度な連続送信などサービスの運営を妨げる行為は禁止します。
+
+**3. 解析結果とサービスの提供**
+
+判定結果は推定値です。正確性や継続的な利用を保証するものではありません。重要な場面では、ご自身でも音源をご確認ください。
+保守、障害、混雑、不正利用への対応などにより、機能の変更や利用の制限・停止を行う場合があります。
+この規約は、法令上認められる利用者の権利を制限するものではありません。
+
+**4. 変更・お問い合わせ**
+
+規約を変更する際は、変更内容と適用開始日をこのページでお知らせします。
+ご意見や不具合は[お問い合わせフォーム]({FEEDBACK_URL})で受け付けています。
+""")
+
+with st.expander("プライバシーポリシー"):
+    st.markdown(f"""
+**KeyFinder で扱う情報**　｜　2026年12月30日制定
+
+運営者の Aryth は、音源の解析とお問い合わせで、次のように情報を取り扱います。
+
+**1. 音源・ファイル名・解析結果**
+
+ファイルを選択した時点で、音源とファイル名が Streamlit Community Cloud のサーバーに送信されます。
+KeyFinder は解析結果の表示と試聴のためにこれらの情報を使用します。運営者は音源の公開や AI の学習には使用しません。
+ファイル名に個人情報を含めず、機密性の高い音源は送信しないでください。
+
+解析用の一時ファイルは、処理終了時に削除を試みます。試聴や再解析のため、選択中の音源や結果はサーバーのメモリに一時的に残ります。
+ファイル名の横の **×** で選択を解除し、画面から結果を消せます。サーバー上の全データの即時消去を保証する操作ではありません。
+
+**2. お問い合わせと AI による集計**
+
+Google フォームでは、回答日時、種類、詳しい内容、任意で入力した曲名・判定結果・端末情報などを受け取ります。
+氏名やメールアドレスの入力は不要です。個人情報、音源の URL、未公開情報は記入しないでください。
+
+回答は Google フォームと非公開の Google スプレッドシートに保存し、Google Apps Script で運営者の Gmail に転送します。
+不具合の把握や機能改善のため、回答内容を OpenAI の Codex で分類・要約します。解析用に選択した音源は、この集計には送信しません。
+回答や集計結果は音源とは別に保存し、自動削除の期限は設けていません。
+
+**3. 外部サービスとアクセス情報**
+
+サイトの配信・利用状況の集計・障害対応のため、配信事業者がアクセス日時、IP アドレス、Cookie などを扱う場合があります。
+各サービスの取り扱いは [Streamlit](https://streamlit.io/privacy-policy)・[Google](https://policies.google.com/privacy?hl=ja)・[OpenAI](https://openai.com/ja-JP/policies/privacy-policy/) の各ポリシーをご参照ください。
+
+**4. お問い合わせ・変更**
+
+情報の取り扱いに関するご相談や削除のご希望は、[お問い合わせフォーム]({FEEDBACK_URL})の「その他」からお知らせください。
+対象の回答日時や種類など、個人情報を含まない手がかりを添えてください。匿名のため、対象を特定できない場合があり、個別の返信はできません。
+この方針を変更した場合は、このページに内容と更新日を掲載します。
+""")
+
 with st.container(key="feedback", border=True):
     st.html('<div class="kf-heading"><span><i class="kf-led"></i>お問い合わせ・不具合報告</span></div>')
     st.write("判定の誤りや使いにくい点、追加してほしい機能をお知らせください。"
              "転調のご報告には、曲名と該当する時刻があると助かります。")
     st.caption("匿名で送信できます。回答は改善のためにAIで分類・要約します。個人情報や音源のURLは記入しないでください。個別の返信はできません。")
-    st.link_button("Googleフォームを開く", "https://docs.google.com/forms/d/e/1FAIpQLSdJakasGC3xpN3h1u2V6T48DcWVus0x3l3NTFVPXzp9q-f8vg/viewform", icon=":material/open_in_new:", width="stretch")
+    st.link_button("Googleフォームを開く", FEEDBACK_URL, icon=":material/open_in_new:", width="stretch")
 
 st.html(f'<div class="kf-foot"><span>KeyFinder　/　{APP_VERSION}</span><span>BY ARYTH</span></div>')
