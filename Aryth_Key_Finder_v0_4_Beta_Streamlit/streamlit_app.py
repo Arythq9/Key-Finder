@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import gc
 from html import escape
-import hashlib
 import os
 import tempfile
 import time
@@ -24,10 +23,11 @@ format_seconds = key_analyzer.format_seconds
 
 
 APP_NAME = "KeyFinder"
-APP_VERSION = "v0.8.3 Beta"
+APP_VERSION = "v0.9.0 Public Beta"
 
 SUPPORTED_EXTENSIONS = ["mp3", "wav", "m4a", "flac"]
 MAX_UPLOAD_MB = 300
+MAX_TRACKS = 10
 
 
 KEY_GUIDE = """
@@ -220,32 +220,6 @@ class StreamlitProgress:
         self._bar.empty()
 
 
-def initialize_state() -> None:
-    defaults = {
-        "analysis_result": None,
-        "analysis_signature": None,
-        "analysis_filename": None,
-        "analysis_elapsed": None,
-    }
-
-    for key, value in defaults.items():
-        if key not in st.session_state:
-            st.session_state[key] = value
-
-
-def file_signature(
-    file_bytes: bytes,
-    sensitivity: str,
-    notation: str,
-) -> str:
-    digest = hashlib.sha256()
-    digest.update(file_bytes)
-    digest.update(sensitivity.encode("utf-8"))
-    digest.update(notation.encode("utf-8"))
-    digest.update(APP_VERSION.encode("utf-8"))
-    return digest.hexdigest()
-
-
 def write_temporary_audio(
     file_bytes: bytes,
     original_name: str,
@@ -337,7 +311,7 @@ CUE_SCRIPT = """
   const help = message.textContent;
   const head = map.querySelector('.kf-playhead');
   const buttons = [...map.querySelectorAll('button[data-cue]')];
-  const player = document.querySelector('.st-key-deck audio');
+  const player = document.querySelector('.st-key-preview audio');
   if (!player) {
     message.textContent = '試聴できない場合は、上のプレーヤーで時刻を指定してください。';
     return;
@@ -422,8 +396,8 @@ def render_cues(changes, details):
     )
 
 
-def render_results() -> None:
-    markdown, segments, changes, candidates, details = st.session_state.analysis_result
+def render_results(result, filename, elapsed) -> None:
+    markdown, segments, changes, candidates, details = result
     key = details["推定主調"].split("（")[0]
     bpm = float(details["推定BPM"] or 0)
     alt = float(details.get("BPMの倍半候補") or 0)
@@ -442,8 +416,8 @@ def render_results() -> None:
     ]
     with st.container(key="result"):
         st.html('<div class="kf-heading"><span><i class="kf-led"></i>解析結果</span>'
-                f'<span class="kf-tag">{st.session_state.analysis_elapsed:.1f} SEC</span></div>')
-        st.text(st.session_state.analysis_filename)
+                f'<span class="kf-tag">{elapsed:.1f} SEC</span></div>')
+        st.text(filename)
         st.html('<div class="kf-values">' + ''.join(
             f'<div><small>{label}</small><b>{value}</b></div>'
             for label, value in stats) + '</div>')
@@ -464,12 +438,72 @@ def render_results() -> None:
 
 
 def clear_result():
-    for k in ("analysis_result", "analysis_signature", "analysis_filename", "analysis_elapsed"):
-        st.session_state[k] = None
+    st.session_state.batch = {}
+    st.session_state.pop("track_choice", None)
+
+
+def preview(track):
+    mime = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".flac": "audio/flac", ".wav": "audio/wav"}
+    with st.container(key="preview"):
+        st.audio(track.getvalue(), format=mime.get(Path(track.name).suffix.lower(), "audio/wav"))
+
+
+def analyze_batch(tracks, sensitivity, notation):
+    status = st.empty()
+    for i, track in enumerate(tracks):
+        if i in st.session_state.batch and st.session_state.batch[i][0] is not None:
+            continue
+        if len(tracks) > 1:
+            status.text(f"解析中　{i+1} / {len(tracks)}　{track.name}")
+        start = time.perf_counter()
+        try:
+            result = analyze_uploaded_audio(track.getvalue(), track.name, sensitivity, notation)
+        except Exception as error:
+            entry = (None, 0, describe_failure(error))
+        else:
+            entry = (result, time.perf_counter() - start, None)
+        st.session_state.batch[i] = entry
+    status.empty()
+
+
+def show_batch(tracks):
+    batch = st.session_state.batch
+    ready = [i for i in range(len(tracks)) if i in batch and batch[i][0] is not None]
+    if len(tracks) > 1:
+        rows = []
+        for i, track in enumerate(tracks):
+            result, _, error = batch.get(i, (None, 0, None))
+            details = result[-1] if result is not None else {}
+            bpm = details.get("推定BPM")
+            alt = details.get("BPMの倍半候補")
+            rows.append({"#": i + 1, "ファイル名": track.name,
+                         "キー": details["推定主調"].split("（")[0] if details else ("失敗" if error else "未解析"),
+                         "Camelot": details.get("Camelot") or "—",
+                         "BPM": f"{bpm:g}" if bpm else "—",
+                         "倍／半分": f"{alt:g}" if alt and alt != bpm else "—",
+                         "転調": str(details["検出転調数"]) + " 回" if details else "—"})
+        st.html('<div class="kf-heading"><span><i class="kf-led"></i>解析一覧</span>'
+                f'<span class="kf-tag">{len(ready)} / {len(tracks)} 曲成功</span></div>')
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch",
+                     column_config={"ファイル名": st.column_config.TextColumn(width="medium")})
+    for i, (_, _, error) in batch.items():
+        if error:
+            st.text(f"{i+1:02}　{tracks[i].name}")
+            st.error(error)
+    if not ready:
+        return
+    index = ready[0]
+    if len(tracks) > 1:
+        index = st.selectbox("試聴・詳細を表示する曲", ready, key="track_choice",
+                             format_func=lambda i: f"{i+1:02}　{tracks[i].name}")
+        preview(tracks[index])
+    result, elapsed, _ = batch[index]
+    render_results(result, tracks[index].name, elapsed)
 
 
 st.set_page_config(page_title="KeyFinder | キー・BPM・転調解析", page_icon="🎛️", layout="wide")
-initialize_state()
+if "batch" not in st.session_state:
+    clear_result()
 st.html(CUSTOM_CSS)
 
 HEADER = """
@@ -487,15 +521,21 @@ st.html(HEADER)
 sensitivities = {"低め": "低め（誤検出を抑える）", "標準": "標準", "高め": "高め（短い転調も拾う）"}
 with st.container(key="deck"):
     st.html('<div class="kf-heading"><span><i class="kf-led"></i>音源を選択</span>'
-            '<span class="kf-tag">12秒〜20分　/　最大300 MB</span></div>')
+            '<span class="kf-tag">1曲 12秒〜20分</span></div>')
     st.caption("音源を選ぶとサーバーに送信されます。KeyFinderは音源をこの画面での解析と試聴にのみ使用し、長期保存しません。")
-    uploaded_file = st.file_uploader(
+    st.caption("複数選択可　·　最大10曲、合計300 MBまで")
+    tracks = st.file_uploader(
         "音源ファイルを選ぶ", type=SUPPORTED_EXTENSIONS,
-        max_upload_size=MAX_UPLOAD_MB, label_visibility="collapsed", on_change=clear_result,
+        accept_multiple_files=True, max_upload_size=MAX_UPLOAD_MB, label_visibility="collapsed", on_change=clear_result,
     )
-    if uploaded_file is not None:
-        mime = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".flac": "audio/flac", ".wav": "audio/wav"}
-        st.audio(uploaded_file, format=mime.get(Path(uploaded_file.name).suffix.lower(), "audio/wav"))
+    total = sum(t.size for t in tracks)
+    over_limit = len(tracks) > MAX_TRACKS or total > MAX_UPLOAD_MB * 1024**2
+    if over_limit:
+        st.error("最大10曲、合計300 MBまでです。ファイル名の横の × で曲を減らしてください。")
+    elif len(tracks) == 1:
+        preview(tracks[0])
+    elif tracks:
+        st.caption(f"{len(tracks)}曲選択中　·　合計 {total / 1024**2:.1f} MB　·　1曲ずつ順番に解析します。")
     a, b = st.columns([1.22, 1], gap="small")
     with a:
         choice = st.radio("転調検出の感度", list(sensitivities), index=1, horizontal=True, width="stretch",
@@ -504,30 +544,32 @@ with st.container(key="deck"):
     with b:
         notation = st.radio("キーの表記", ["♯優先", "♭優先"], horizontal=True, width="stretch",
                             help="同じ高さの音を F♯ または G♭ のように表記します。", on_change=clear_result)
-    submitted = st.button("解析する", icon=":material/graphic_eq:", type="primary", width="stretch",
-                          disabled=uploaded_file is None)
-    if submitted and uploaded_file is not None:
-        file_bytes = uploaded_file.getvalue()
-        signature = file_signature(file_bytes, sensitivity, notation)
-        if signature != st.session_state.analysis_signature:
-            started_at = time.perf_counter()
-            try:
-                result = analyze_uploaded_audio(file_bytes, uploaded_file.name, sensitivity, notation)
-                st.session_state.analysis_result = result
-                st.session_state.analysis_signature = signature
-                st.session_state.analysis_filename = uploaded_file.name
-                st.session_state.analysis_elapsed = time.perf_counter() - started_at
-            except Exception as error:
-                clear_result()
-                st.error(describe_failure(error))
-        else:
+    selection = (tuple((t.file_id, t.name, t.size) for t in tracks), sensitivity, notation, APP_VERSION)
+    if st.session_state.get("selection") != selection:
+        clear_result()
+        st.session_state.selection = selection
+    done = sum(entry[0] is not None for entry in st.session_state.batch.values())
+    label = f"{len(tracks)}曲を一括解析" if len(tracks) > 1 else "解析する"
+    if st.session_state.batch and done < len(tracks):
+        label = f"残りの{len(tracks) - done}曲を再解析"
+    submitted = st.button(label, icon=":material/graphic_eq:", type="primary", width="stretch",
+                          disabled=not tracks or over_limit)
+    if submitted and tracks and not over_limit:
+        if done == len(tracks):
             st.toast("同じ音源と設定の解析結果を表示しています。")
+        else:
+            analyze_batch(tracks, sensitivity, notation)
 
-if st.session_state.analysis_result is not None:
-    render_results()
+if st.session_state.batch and not over_limit:
+    show_batch(tracks)
 
 with st.expander("音源の取り扱いと使い方"):
     st.markdown("""
+**複数曲をまとめて解析するには？**
+
+最大10曲、合計300 MBまで選べます。一覧の番号と同じ番号の曲を選ぶと、試聴と転調マップの表示が切り替わります。
+解析中はページを開いたままにしてください。音源の追加・削除や設定の変更で結果がリセットされます。
+
 **音源はいつ送信されますか？**
 
 ファイルを選んだ時点で、Streamlit Community Cloud のサーバーに送信されます。
